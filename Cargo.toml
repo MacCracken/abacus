@@ -1,11 +1,10 @@
 [package]
 name = "abacus"
-version = "2026.3.22"
+version = "2026.12.26"
 edition = "2024"
-rust-version = "1.89"
-license = "GPL-3.0"
-description = "Desktop calculator and unit converter — AI-native GUI for the abaco math engine"
-homepage = "https://github.com/MacCracken/abacus"
+rust-version = "1.100"
+license = "AGPL-3.0-only"
+description = "Desktop calculator and unit converter — GUI for the abaco math engine"
 repository = "https://github.com/MacCracken/abacus"
 readme = "README.md"
 keywords = ["calculator", "gui", "desktop", "math", "units"]
@@ -13,15 +12,15 @@ categories = ["gui", "mathematics"]
 
 [dependencies]
 # Math engine
-abaco = { version = "0.1.0", features = ["ai"] }
+abaco = "1.1"
 
-# GUI — match versions that work with edition 2024 + rust 1.89
-eframe = "0.31"
-egui = "0.31"
-egui_plot = "0.31"
-
-# Async (for AI features)
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+# GUI — egui_plot versions itself one ahead of the egui it targets
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
+egui = "0.38"
+egui_plot = "0.39"
+# Only for its feature, a title bar where the compositor draws none, as GNOME on Wayland.
+# Has to stay the version that eframe uses
+winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita"] }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
@@ -29,22 +28,27 @@ serde_json = "1"
 
 # Error handling
 thiserror = "2"
-anyhow = "1"
 
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Time
-chrono = { version = "0.4", features = ["serde"] }
+jiff = { version = "1.1", features = ["serde"] }
 
 [dev-dependencies]
+criterion = { version = "0.8", default-features = false }
+egui_kittest = "0.38"
 tempfile = "3"
 
-# Local development — point to local abaco
-[patch.crates-io]
-abaco = { path = "../abaco" }
+[lib]
+bench = false
 
 [[bin]]
 name = "abacus"
 path = "src/main.rs"
+bench = false
+
+[[bench]]
+name = "abacus"
+harness = false

@@ -1,7 +1,10 @@
-.PHONY: check fmt clippy test bench audit deny build doc clean
+.PHONY: all check fmt clippy test bench audit deny build doc clean
 
 # Run all CI checks locally
 check: fmt clippy test
+
+# Everything, with the supply chain; needs the network for the advisories
+all: check audit deny doc
 
 # Format check
 fmt:
@@ -34,7 +37,7 @@ build:
 
 # Generate documentation
 doc:
-	cargo doc --no-deps
+	RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
 
 # Clean build artifacts
 clean:
