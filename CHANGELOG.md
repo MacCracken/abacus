@@ -2,6 +2,18 @@
 
 All notable changes to Abacus will be documented in this file.
 
+## [1.1.1] - 2026-12-29
+
+Shift and Ctrl from an on-screen keyboard, and the window on a small AGNOS machine.
+
+### Fixed
+- Shift and Ctrl did nothing on Wayland when they came from an on-screen keyboard, or were held down before the window had the keyboard: `(2+3)*4` arrived as `92=3084`. On aethersafha the same went for a Ctrl that was held before
+
+By [cylander](https://github.com/MacCracken/cylander) 0.2.1 (was 0.2.0):
+- On AGNOS without a GPU a window that the settings make larger than 2 MB of pixels, 900 × 600 for one, was never seen. It opens smaller, in its shape. The 800 × 560 without settings was never affected
+- On AGNOS a key could repeat for good, and Shift stay down, when its release was lost while abacus was busy
+- On aethersafha a window beyond 32 MB, on a screen larger than 4K, ended abacus
+
 ## [1.1.0] - 2026-12-28
 
 Copy and paste are back, on aethersafha and on Wayland.

@@ -49,6 +49,13 @@ fn d_ctrl(usage) {
     return setu_send(D_FD, setu_input_key(4, 0xE0, 0));
 }
 
+# With a Ctrl that was down before the window had the keyboard: its press never comes, and the key says it.
+fn d_ctrl_before(usage) {
+    setu_send(D_FD, setu_input_key(4, usage, SETU_KEY_DOWN | SETU_KEY_CTRL));
+    setu_send(D_FD, setu_input_key(4, usage, SETU_KEY_CTRL));
+    return setu_send(D_FD, setu_input_key(4, 0xE0, 0));
+}
+
 fn d_serve(listener) {
     var m = setu_msg_new();
     D_CLIP = takhti_desk_new();
@@ -75,7 +82,7 @@ fn d_serve(listener) {
         store64(S + D_WHAT, load64(S + D_WHAT) | 16);
     }
     d_ctrl(0x04);
-    d_ctrl(0x19);
+    d_ctrl_before(0x19);
     d_frames(m);
     d_key(0x38);
     d_key(0x1F);

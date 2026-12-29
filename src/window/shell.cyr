@@ -36,6 +36,9 @@ fn _as_poll(win) {
     loop {
         var r = cyl_next(win, &ev);
         if (r <= 0) { return r; }
+        # ⛔ By what the desktop says is held, and not by the keys that came: a Shift from an on-screen keyboard, or one
+        # that was down before the window had the keyboard, is no key here. Both libraries have the same bits.
+        dh_mods_set(cyl_event_mods(&ev));
         var kind = cyl_event_kind(&ev);
         var v = cyl_event_value(&ev);
         if (kind == CYL_EV_KEY && cyl_event_usage(&ev) != 0) { return _as_event(KEY, cyl_event_usage(&ev), v); }
