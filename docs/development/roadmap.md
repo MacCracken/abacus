@@ -4,8 +4,6 @@
 
 - **Try it on hardware with AGNOS, and on a Wayland desktop with a screen.** So far it has run on AGNOS in QEMU
   ([what was tried](desktop-gaps.md#run-on-agnos-on-2026-12-28)) and against libwayland-server.
-- One line in aethersafha's launcher, one in agnos's `stage-tools.sh`, and the recipe in zugot, which still builds the Rust
-  version.
 
 ## Models that are simple on purpose, and better ones
 

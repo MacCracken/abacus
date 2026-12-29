@@ -56,12 +56,11 @@ dhancha 0.13.1, released on 2026-12-28, has five of the six, and cylander the si
 | A widget made while a frame is drawn is lost with the frame's memory | Leaves the arena for it | dhancha, a word in its docs |
 | setu does not compile for Windows | The feature `window`, left out where the bits are compared | setu |
 
-## Small, and known how
+## Where abacus is listed
 
-- aethersafha has its launcher's entries in its source: one line for abacus in `main.cyr`, as thoth's. Tried in a copy of 0.18.6:
-  `if (file_exists("/bin/abacus") == 1) { lnch_register("/bin/abacus", 11, "abacus"); }` lists it and starts it.
-- agnos stages programs in `scripts/burn/stage-tools.sh`: one line.
-- `zugot/marketplace/abacus.cyml` still builds the Rust version. `jalwa.cyml` is the model for a static binary.
+- aethersafha 0.18.7 has it in its launcher when `/bin/abacus` exists.
+- agnos stages it with `scripts/burn/stage-tools.sh`, from `build/abacus_agnos` here, and `burn-prep.sh` refuses a stale one.
+- zugot has a recipe for 1.1.0, the Linux binary: `marketplace/abacus.cyml`. Its version and hash move with each release.
 
 ## There already
 
