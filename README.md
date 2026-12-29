@@ -49,7 +49,8 @@ bash scripts/gates.sh                             # every check, in about a minu
 
 ## Configuration
 
-Settings are read from `~/.abacus/config.json` at start-up. Every setting is optional, and abacus never writes the file:
+Settings are read from `~/.abacus/config.json` at start-up. Every setting is optional. Abacus writes the file only when you choose a theme
+in its window, and changes nothing else in it:
 
 ```json
 {
@@ -57,13 +58,15 @@ Settings are read from `~/.abacus/config.json` at start-up. Every setting is opt
   "window_width": 800,
   "window_height": 560,
   "plotter_enabled": true,
-  "theme": "mudra-dark"
+  "theme": "system"
 }
 ```
 
 - `max_history` goes up to 1000; 0 keeps no history and empties the file.
 - The window is at least 520 x 380.
-- `theme` is `mudra-dark`, `mudra-light`, `shanta-dark` or `shanta-light`.
+- `theme` is `system`, `mudra-dark`, `mudra-light`, `shanta-dark` or `shanta-light`. `system` is the theme of the desktop, and changes with
+  it. The AGNOS desktop says which one it shows; where a desktop does not, as on Wayland, `system` is `mudra-dark`. The box at the foot of
+  the sidebar chooses among the same five.
 
 A number out of its range becomes the nearest one in it. A setting of the wrong kind has its default value, and so have all of them if the file is not valid JSON; the log says so.
 

@@ -78,23 +78,47 @@ fn are(c, history, width, height, plotter, theme, what) {
 }
 
 fn t_config() {
-    are(abacus_config_load(0), 200, 800, 560, 1, "mudra-dark", "no directory");
-    are(abacus_config_load(t_dir()), 200, 800, 560, 1, "mudra-dark", "no file");
-    are(settings("{\"max_history\": 5, \"hoosh_endpoint\": null}"), 5, 800, 560, 1, "mudra-dark", "one setting");
+    are(abacus_config_load(0), 200, 800, 560, 1, "system", "no directory");
+    are(abacus_config_load(t_dir()), 200, 800, 560, 1, "system", "no file");
+    are(settings("{\"max_history\": 5, \"hoosh_endpoint\": null}"), 5, 800, 560, 1, "system", "one setting");
     are(settings("{\"window_width\": 900.4, \"window_height\": 600, \"plotter_enabled\": false, \"theme\": \"shanta-dark\"}"),
       200, 900, 600, 0, "shanta-dark", "the others");
     # A wrong setting leaves the others.
-    are(settings("{\"max_history\": 0, \"window_width\": \"900\"}"), 0, 800, 560, 1, "mudra-dark", "a text for a width");
-    are(settings("{\"max_history\": 0, \"plotter_enabled\": 0}"), 0, 800, 560, 1, "mudra-dark", "a number for a truth");
-    are(settings("{\"max_history\": 0, \"window_height\": null}"), 0, 800, 560, 1, "mudra-dark", "nothing for a height");
-    are(settings("{\"max_history\": 0, \"theme\": 7}"), 0, 800, 560, 1, "mudra-dark", "a number for a name");
+    are(settings("{\"max_history\": 0, \"window_width\": \"900\"}"), 0, 800, 560, 1, "system", "a text for a width");
+    are(settings("{\"max_history\": 0, \"plotter_enabled\": 0}"), 0, 800, 560, 1, "system", "a number for a truth");
+    are(settings("{\"max_history\": 0, \"window_height\": null}"), 0, 800, 560, 1, "system", "nothing for a height");
+    are(settings("{\"max_history\": 0, \"theme\": 7}"), 0, 800, 560, 1, "system", "a number for a name");
     are(settings("{\"max_history\": 18446744073709551615, \"window_width\": -5, \"window_height\": 1e38}"),
-      1000, 520, 16384, 1, "mudra-dark", "hostile values");
-    are(settings(""), 200, 800, 560, 1, "mudra-dark", "an empty file");
-    are(settings("{"), 200, 800, 560, 1, "mudra-dark", "half a file");
-    are(settings("[]"), 200, 800, 560, 1, "mudra-dark", "an array");
-    are(settings("{\"max_history\": -1}"), 200, 800, 560, 1, "mudra-dark", "a negative count");
-    are(settings("{\"max_history\": 1.5}"), 200, 800, 560, 1, "mudra-dark", "half an entry");
+      1000, 520, 16384, 1, "system", "hostile values");
+    are(settings(""), 200, 800, 560, 1, "system", "an empty file");
+    are(settings("{"), 200, 800, 560, 1, "system", "half a file");
+    are(settings("[]"), 200, 800, 560, 1, "system", "an array");
+    are(settings("{\"max_history\": -1}"), 200, 800, 560, 1, "system", "a negative count");
+    are(settings("{\"max_history\": 1.5}"), 200, 800, 560, 1, "system", "half an entry");
+    return 0;
+}
+
+# A theme chosen in the window goes into the file, and nothing else in there changes.
+fn t_theme_is_kept() {
+    var dir = t_dir();
+    assert_eq(abacus_config_keep_theme(dir, "shanta-light"), 0, "without a file");
+    are(abacus_config_load(dir), 200, 800, 560, 1, "shanta-light", "there is one now");
+    dir = t_dir();
+    t_write(at(dir, "config.json"),
+      "{\"max_history\": 5, \"window_width\": 900.4, \"theme\": \"mudra-light\", \"mine\": [1, {\"a\": null}], \"window_height\": 600}");
+    assert_eq(abacus_config_keep_theme(dir, "system"), 0, "with one");
+    are(abacus_config_load(dir), 5, 900, 600, 1, "system", "the others are as they were");
+    reads(at(dir, "config.json"),
+      "{\n  \"max_history\": 5,\n  \"window_width\": 900.4,\n  \"theme\": \"system\",\n  \"mine\": [\n    1,\n    {\n      \"a\": null\n    }\n  ],\n  \"window_height\": 600\n}");
+    assert_eq(abacus_config_keep_theme(dir, "mudra-dark"), 0, "and once more");
+    are(abacus_config_load(dir), 5, 900, 600, 1, "mudra-dark", "the last one counts");
+    # Somebody is writing it by hand, and has not finished.
+    t_write(at(dir, "config.json"), "{\"max_history\": 5,");
+    assert_lt(abacus_config_keep_theme(dir, "system"), 0, "half a file");
+    reads(at(dir, "config.json"), "{\"max_history\": 5,");
+    t_write(at(dir, "config.json"), "[1]");
+    assert_lt(abacus_config_keep_theme(dir, "system"), 0, "an array");
+    reads(at(dir, "config.json"), "[1]");
     return 0;
 }
 
@@ -232,6 +256,7 @@ fn main() {
     sakshi_set_level(0);
     t_storage();
     t_config();
+    t_theme_is_kept();
     t_history();
     t_history_files_that_are_none();
     t_times();

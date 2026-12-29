@@ -4,7 +4,7 @@ include "tests/support.cyr"
 include "src/window/lib.cyr"
 
 # What both processes have
-enum Desk { D_FRAMES = 0; D_W = 8; D_H = 16; D_INK = 24; D_WHAT = 32; }
+enum Desk { D_FRAMES = 0; D_W = 8; D_H = 16; D_INK = 24; D_WHAT = 32; D_GROUND = 40; }
 var S = 0;
 
 var D_FD = 0;
@@ -19,7 +19,10 @@ fn d_frames(m) {
         if (setu_read_msg(D_FD, m) < 0) { return 0 - 1; }
         var kind = setu_msg_kind(m);
         takhti_desk_take(D_CLIP, D_FD, m, clock_now_ms());
-        if (kind == SETU_CREATE_SURFACE) { setu_send(D_FD, setu_surface_created(4)); }
+        if (kind == SETU_CREATE_SURFACE) {
+            if ((setu_msg_arg(m, 2) & SETU_SURF_THEME) != 0) { setu_send(D_FD, setu_theme_into(m, 4, "shanta-light")); }
+            setu_send(D_FD, setu_surface_created(4));
+        }
         if (kind == SETU_ATTACH) {
             store64(S + D_W, setu_msg_arg(m, 1));
             store64(S + D_H, setu_msg_arg(m, 2));
@@ -34,6 +37,7 @@ fn d_frames(m) {
     var i = 0;
     while (i < n) { if ((load32(D_PX + 4 * i) & 0xFFFFFF) == 0xE7E9EF) { ink = ink + 1; } i = i + 1; }
     store64(S + D_INK, ink);
+    store64(S + D_GROUND, load32(D_PX) & 0xFFFFFF);
     return 1;
 }
 fn d_key(usage) {
@@ -63,6 +67,11 @@ fn d_serve(listener) {
     D_FD = 0 - 1;
     while (D_FD < 0) { D_FD = setu_accept(listener); if (D_FD < 0) { sleep_ms(1); } }
     d_frames(m);
+    # The first frame is in the theme of this desktop, and the one after the theme was changed in the new one.
+    if (load64(S + D_FRAMES) == 1 && load64(S + D_GROUND) == 0xF2ECDD) { store64(S + D_WHAT, load64(S + D_WHAT) | 32); }
+    setu_send(D_FD, setu_theme_into(m, 4, "mudra-dark"));
+    d_frames(m);
+    if (load64(S + D_FRAMES) == 2 && load64(S + D_GROUND) == 0x0B0C0E) { store64(S + D_WHAT, load64(S + D_WHAT) | 64); }
     var first = load64(S + D_INK);
     setu_send(D_FD, setu_input_focus(4, 1));
     takhti_desk_focus(D_CLIP, D_FD, 4);
@@ -111,9 +120,9 @@ fn main() {
     var pid = sys_fork();
     if (pid == 0) { d_serve(l); }
     var app = abacus_app_new(abacus_config_default(), abacus_history_new(10));
-    aw_theme("mudra-dark");
+    aw_theme("system");
     aw_fonts();
-    var win = cyl_open_over(CYL_SETU, setu_client_connect(path), "Abacus", "abacus", 800, 560, 520, 380, CYL_NO_REPEAT | CYL_CLIPBOARD);
+    var win = cyl_open_over(CYL_SETU, setu_client_connect(path), "Abacus", "abacus", 800, 560, 520, 380, CYL_NO_REPEAT | CYL_CLIPBOARD | CYL_THEME);
     assert(win != 0, "a window");
     # A conversion whose field is not left before the end
     abacus_field_set(abacus_app_get(app, ABACUS_APP_VALUE), "5");
@@ -129,6 +138,8 @@ fn main() {
     assert_eq(load64(S + D_WHAT) & 4, 4, "and no frame without a reason");
     assert_eq(load64(S + D_WHAT) & 8, 8, "then the program let go");
     assert_eq(load64(S + D_WHAT) & 16, 16, "the desktop has what was copied");
+    assert_eq(load64(S + D_WHAT) & 32, 32, "the first frame is in the desktop's theme");
+    assert_eq(load64(S + D_WHAT) & 64, 64, "and one frame follows another theme");
     var h = abacus_app_get(app, ABACUS_APP_HISTORY);
     assert_eq(abacus_history_count(h), 3, "three entries");
     t_same(str_cstr(abacus_entry_input(abacus_history_at(h, 0))), "6*7", "what was typed");

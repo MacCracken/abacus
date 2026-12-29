@@ -31,13 +31,13 @@ dhancha 0.13.1, released on 2026-12-28, has five of the six, and cylander the si
 | A Wayland front end | [cylander](https://github.com/MacCracken/cylander): one window over Wayland and setu, for all programs. 0.1.0, released on 2026-12-28 |
 | A clipboard | [takhti](https://github.com/MacCracken/takhti) 0.1.0 over setu 0.10.0, kept by aethersafha 0.18.6; cylander 0.2.0 has it on both desktops, dhancha 0.14.0 the keys. abacus 1.1.0 |
 | Ctrl+C, X, V and A | aethersafha 0.18.6 hands these four to a program that asks for them |
+| The desktop's theme | setu 0.11.0 carries its name, aethersafha tells it from 0.19.1 on, and cylander 0.3.0 hands it over: before the first frame, and at every change. abacus follows it unless one is chosen in its window. Wayland has no such word |
 
 ## Missing, and a first window can do without
 
 | Missing | Until then | Where it belongs |
 |---|---|---|
 | **Ctrl with any other key.** aethersafha keeps those chords | No going and deleting by words, no zoom by Ctrl and the wheel | setu, aethersafha (SK2, SK3) |
-| **The desktop's theme.** A program is not told which one is set, nor that it changes | `theme` in `config.json`, as now | setu, aethersafha, dhancha |
 | **A fixed-width font that scales.** AGNOS has Liberation Sans and the 8×16 bitmap font | Figures in Liberation Sans, whose digits are all as wide | agnos, rekha |
 | A tooltip | The full text of a long entry is not seen | dhancha |
 | The title, a least size (520 × 380) and closing one's own window | The launcher's name; a layout that survives 120 × 60 | setu, aethersafha (D9, D3) |

@@ -256,6 +256,57 @@ fn conversion(value, from, to) {
     return app;
 }
 
+# The theme is the desktop's until another one is chosen at the foot of the sidebar, and can be the desktop's again.
+fn t_theme_is(name, what) { return t_same(rupa_theme_name(rupa_theme_active()), name, what); }
+fn t_the_theme_is_the_desktops_or_ones_own() {
+    aw_theme("system");
+    aw_desktop_theme("");
+    t_theme_is("mudra-dark", "a desktop that does not say");
+    aw_desktop_theme("shanta-light");
+    t_theme_is("shanta-light", "one that does");
+    aw_desktop_theme("of-a-later-desktop");
+    t_theme_is("shanta-light", "one that nobody here knows changes nothing");
+    aw_desktop_theme("mudra-light");
+    AW_SETTINGS = t_dir();
+    u_open(u_app(), 800, 560);
+    t_same(dh_widget_text(AW_THEME), "System theme", "the box says so");
+    assert_eq(load32(sd_surface_pixels(U_SDS)) & 0xFFFFFF, dh_theme_bg(), "and the window has it");
+    # SHANTA dark is the fourth in the list
+    u_click_widget(AW_THEME);
+    assert_eq(dh_combo_is_open(AW_THEME), 1, "the list opens");
+    u_press(U_DOWN, 0); u_press(U_DOWN, 0); u_press(U_DOWN, 0);
+    u_press(U_ENTER, 0);
+    t_theme_is("shanta-dark", "one is chosen");
+    u_frame();
+    t_same(dh_widget_text(AW_THEME), "Shanta dark", "the box names it");
+    assert_eq(load32(sd_surface_pixels(U_SDS)) & 0xFFFFFF, 0x14110C, "the window has it at once");
+    t_same(abacus_config_theme(abacus_config_load(AW_SETTINGS)), "shanta-dark", "and the settings have it");
+    aw_desktop_theme("mudra-dark");
+    t_theme_is("shanta-dark", "the desktop's does not matter any more");
+    u_click_widget(AW_THEME);
+    u_press(U_UP, 0); u_press(U_UP, 0); u_press(U_UP, 0);
+    u_press(U_ENTER, 0);
+    t_theme_is("mudra-dark", "until it is chosen again");
+    t_same(abacus_config_theme(abacus_config_load(AW_SETTINGS)), "system", "which is kept too");
+    # In the narrowest window every name fits its box, and the box is on the screen.
+    u_open(u_app(), 520, 380);
+    var i = 0;
+    while (i < AW_THEMES) {
+        aw_theme(aw_theme_name(i));
+        u_frame();
+        var room = dh_widget_w(AW_THEME) - 2 * dh_text_inset(AW_SANS) - 20;        # but for the arrow
+        # The bitmap font is too wide for that: the box cuts the name, and the list has it whole.
+        if (AW_SANS != 0) { assert_lte(aw_width(AW_SANS, dh_widget_text(AW_THEME), AW_SMALL), room, aw_theme_label(i)); }
+        i = i + 1;
+    }
+    aw_theme("system");
+    assert_lte(dh_widget_y(AW_THEME) + dh_widget_h(AW_THEME) + AW_RULE, 380, "it is seen whole");
+    assert_gte(dh_widget_y(AW_THEME), dh_widget_y(AW_PLOT) + AW_LINE, "below the field for the plot");
+    AW_SETTINGS = 0;
+    aw_desktop_theme("");
+    return 0;
+}
+
 fn t_another_category_begins_without_units() {
     var app = conversion("5", "kilometer", "meter");
     u_click_on("Length");
@@ -838,6 +889,7 @@ fn main() {
     t_every_category_can_be_chosen();
     t_a_typed_conversion_is_recorded_once();
     t_units_are_chosen_from_the_boxes();
+    t_the_theme_is_the_desktops_or_ones_own();
     t_another_category_begins_without_units();
     t_units_can_be_swapped();
     t_an_entry_of_a_list_is_used_again();

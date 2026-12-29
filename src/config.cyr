@@ -1,4 +1,5 @@
-# config.cyr — the settings of ~/.abacus/config.json. Abacus never writes that file.
+# config.cyr — the settings of ~/.abacus/config.json. Abacus writes that file only when somebody chooses a theme in the
+# window, and then only that.
 
 # The smallest window the layout is made for, and the largest.
 const ABACUS_MIN_WIDTH = 520;
@@ -17,7 +18,7 @@ fn abacus_config_default() {
     store64(c + 8, 800);
     store64(c + 16, 560);
     store64(c + 24, 1);
-    store64(c + 32, "mudra-dark");
+    store64(c + 32, "system");
     return c;
 }
 fn abacus_config_max_history(c) { return load64(c); }
@@ -68,6 +69,39 @@ fn abacus_config_load(dir) {
               str_cstr(bayan_json_v_str(s))); } else { _abacus_ignored("theme"); }
     }
     return c;
+}
+
+# Keeps the theme in the settings of `dir` and leaves everything else there as it is, also what abacus does not know: 0,
+# or an error number below 0 with the file as it was. A file that is no JSON object is somebody's half-written one, and
+# is not touched.
+fn abacus_config_keep_theme(dir, name) {
+    var path = _abacus_join(dir, "config.json");
+    if (path == 0) { return 0 - 12; }
+    var len = 0;
+    var text = abacus_file_read(default_alloc(), path, &len);
+    if (text == 0 && len < 0) { return len; }
+    var theme = bayan_json_v_str_new(str_from(name));
+    var to = bayan_json_v_obj_new();
+    if (theme == 0 || to == 0) { return 0 - 12; }
+    var is_in = 0;
+    if (text != 0) {
+        var ps[48];
+        var v = bayan_json_v_parse_ctx(&ps, text, len);
+        if (bayan_json_v_is_obj(v) == false) { return 0 - 22; }
+        # ⚠ Into an object of its own: bayan_json_v_obj_set appends, and the old theme would be the first of two.
+        var i = 0;
+        while (i < bayan_json_v_obj_len(v)) {
+            var key: Str = bayan_json_v_obj_key(v, i);
+            var val = bayan_json_v_obj_val(v, i);
+            i = i + 1;
+            if (str_eq_cstr(key, "theme") == 1) { is_in = 1; val = theme; }
+            if (bayan_json_v_obj_set(to, key, val) < 0) { return 0 - 12; }
+        }
+    }
+    if (is_in == 0) { if (bayan_json_v_obj_set(to, str_from("theme"), theme) < 0) { return 0 - 12; } }
+    var out = bayan_json_v_build_pretty(to, 2);
+    if (out == 0) { return 0 - 12; }
+    return abacus_file_write(path, str_data(out), str_len(out));
 }
 
 fn _abacus_clamp(x, low, high) {

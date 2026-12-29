@@ -19,6 +19,7 @@ enum AwRole {
     AW_IS_DELETE = 18;
     AW_IS_HISTORY = 19;
     AW_IS_GRAPH = 20;
+    AW_IS_THEME = 21;
     AW_IS_CATEGORY = 100;
 }
 
@@ -46,6 +47,8 @@ var AW_CATEGORY: i64[18];
 var AW_CLEAR = 0;
 var AW_DELETE = 0;
 var AW_HISTORY = 0;
+var AW_THEME = 0;
+var AW_SETTINGS = 0;              # the directory that a choice of the theme is kept in, or 0
 
 var _AW_SHOWN = -1;               # the view that AW_VIEW has the widgets of
 var _AW_UNITS_OF = -1;            # the category that the boxes have the units of
@@ -106,7 +109,8 @@ fn aw_new(app) {
     AW_DELETE = _aw_widget(DhWidgetKind.BUTTON, AW_IS_DELETE);
     if (AW_ROOT == 0 || AW_PAGE == 0 || AW_VIEW == 0 || AW_GRAPH == 0 || AW_INPUT == 0 || AW_PLOT == 0) { return 0; }
     if (AW_VALUE == 0 || AW_RECENTS == 0 || AW_HISTORY == 0 || AW_FROM == 0 || AW_TO == 0) { return 0; }
-    if (AW_SWAP == 0 || AW_CLEAR == 0 || AW_DELETE == 0) { return 0; }
+    AW_THEME = _aw_widget(DhWidgetKind.COMBO, AW_IS_THEME);
+    if (AW_SWAP == 0 || AW_CLEAR == 0 || AW_DELETE == 0 || AW_THEME == 0) { return 0; }
     dh_widget_set_userdata(AW_GRAPH, AW_IS_GRAPH);
     var i = 0;
     while (i < 2) {
@@ -124,6 +128,11 @@ fn aw_new(app) {
     dh_widget_set_text_em(AW_FROM, AW_BODY);
     dh_widget_set_text_em(AW_TO, AW_BODY);
     dh_widget_set_text_em(AW_PLOT, AW_BODY);
+    dh_widget_set_font(AW_THEME, _aw_font(AW_SANS));
+    dh_widget_set_text_em(AW_THEME, AW_SMALL);
+    i = 0;
+    while (i < AW_THEMES) { AW_THEME_LABELS[i] = aw_theme_label(i); i = i + 1; }
+    dh_combo_set_items(AW_THEME, &AW_THEME_LABELS, AW_THEMES);
     i = 0;
     while (i < 3) {
         AW_NAV[i] = _aw_widget(DhWidgetKind.BUTTON, AW_IS_VIEW + i);
@@ -139,6 +148,7 @@ fn aw_new(app) {
     }
     if (_aw_units() == 0) { return 0; }
     if (abacus_app_get(app, ABACUS_APP_PLOTTER) == 1) { dh_widget_add_child(AW_PAGE, AW_PLOT); }
+    dh_widget_add_child(AW_PAGE, AW_THEME);
     dh_widget_add_child(AW_ROOT, AW_PAGE);
     dh_widget_add_child(AW_ROOT, AW_VIEW);
     _AW_SHOWN = 0 - 1;
@@ -343,6 +353,13 @@ fn aw_place(w, h) {
     var inset = dh_text_inset(AW_MONO);
     _aw_put(AW_PLOT, _AW_LEFT + AW_GAP + AW_PAD - inset, h - aw_graph_height(h) + AW_GAP + AW_SMALL_ROW,
       AW_SIDEBAR - AW_GAP - AW_PAD + inset, AW_LINE);
+    # The theme, at the foot of the sidebar, on the axis of the texts above it
+    dh_combo_select(AW_THEME, AW_THEME_IS);
+    inset = dh_text_inset(AW_SANS);
+    # In the narrow sidebar of a small window there is no room for both words.
+    if (AW_THEME_IS == 0 && AW_SIDEBAR < 120) { dh_widget_set_text(AW_THEME, "System"); }
+    _aw_put(AW_THEME, _AW_LEFT + AW_GAP + AW_PAD - inset, h - AW_GAP - AW_LINE, AW_SIDEBAR - AW_GAP - AW_PAD + inset,
+      AW_LINE);
 
     var high = h - graph - 2 * AW_GAP;
     if (_AW_SHOWN == ABACUS_VIEW_CALCULATOR) { return _aw_place_calculator(wide, high); }
@@ -545,6 +562,17 @@ fn _aw_pasted(w, role, text, n) {
     return 1;
 }
 
+# The theme is chosen here: this window has it at once, and every later one too.
+fn _aw_choose_theme(i) {
+    if (i == AW_THEME_IS) { return 0; }
+    AW_THEME_IS = i;
+    _aw_theme_set();
+    if (AW_SETTINGS == 0) { return 0; }
+    var r = abacus_config_keep_theme(AW_SETTINGS, aw_theme_name(i));
+    if (r < 0) { _abacus_warn("the theme is not kept: ", AW_SETTINGS, r); }
+    return 0;
+}
+
 # Everything that happens to a widget of ours: 1 when that is all there is to it.
 fn _aw_on(w, ev) {
     var kind = dh_event_kind(ev);
@@ -575,6 +603,7 @@ fn _aw_on(w, ev) {
         if (role == AW_IS_INPUT) { abacus_app_edited(AW_APP); AW_RECENT_FROM = 0; }
         if (role == AW_IS_PLOT) { abacus_app_plot(AW_APP); }
         if (role == AW_IS_VALUE) { abacus_app_convert(AW_APP); }
+        if (role == AW_IS_THEME) { _aw_choose_theme(dh_combo_selected(w)); }
         if (role == AW_IS_FROM || role == AW_IS_TO) {
             var c = abacus_app_get(AW_APP, ABACUS_APP_CATEGORY);
             var u = load64(_AW_UNIT_AT[c] + 8 * dh_combo_selected(w));
@@ -635,6 +664,7 @@ fn _aw_page_draw(w, sds, cx, cy, cw, ch) {
     aw_choice(AW_NAV[1], "Converter", AW_BODY, _AW_SHOWN == ABACUS_VIEW_CONVERTER);
     aw_choice(AW_NAV[2], "History", AW_BODY, _AW_SHOWN == ABACUS_VIEW_HISTORY);
     _aw_draw_bar();
+    aw_field_line(AW_THEME, 0);
     if (_aw_is_in(AW_PLOT, AW_PAGE) == 0) { return 0; }
     # The function to plot, beside the title of its graph
     var f = abacus_app_get(AW_APP, ABACUS_APP_PLOT_ERROR);

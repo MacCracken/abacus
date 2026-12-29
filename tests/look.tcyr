@@ -85,7 +85,7 @@ fn t_every_theme_paints_its_ground() {
         assert(f64_ge(contrast(dh_theme_on_accent(), dh_theme_accent()), 4.5) == 1, "text on the accent");
     }
     aw_theme("no such theme");
-    t_same(rupa_theme_name(rupa_theme_active()), "mudra-dark", "else the default one");
+    t_same(rupa_theme_name(rupa_theme_active()), "mudra-dark", "else the desktop's, here of one that does not say");
     return 0;
 }
 

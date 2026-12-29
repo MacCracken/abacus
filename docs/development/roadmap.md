@@ -1,6 +1,6 @@
 # Roadmap
 
-## After 1.1.0
+## After 1.2.0
 
 - **Try it on hardware with AGNOS, and on a Wayland desktop with a screen.** So far it has run on AGNOS in QEMU
   ([what was tried](desktop-gaps.md#run-on-agnos-on-2026-12-28)) and against libwayland-server.

@@ -31,7 +31,7 @@ optional = true
 
 [deps.rupa]
 git = "https://github.com/MacCracken/rupa.git"
-tag = "0.2.2"
+tag = "0.2.3"
 modules = ["dist/rupa.cyr"]
 optional = true
 
@@ -49,7 +49,7 @@ optional = true
 
 [deps.setu]
 git = "https://github.com/MacCracken/setu.git"
-tag = "0.10.0"
+tag = "0.11.0"
 modules = ["dist/setu.cyr"]
 optional = true
 
@@ -69,7 +69,7 @@ optional = true
 # The window itself, on Wayland and on aethersafha alike.
 [deps.cylander]
 git = "https://github.com/MacCracken/cylander.git"
-tag = "0.2.1"
+tag = "0.3.0"
 modules = ["dist/cylander.cyr"]
 optional = true
 

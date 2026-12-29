@@ -2,6 +2,26 @@
 
 All notable changes to Abacus will be documented in this file.
 
+## [1.2.0] - 2026-12-29
+
+The theme of the desktop, unless you want another one.
+
+### Added
+- **Abacus follows the theme of the AGNOS desktop**: it opens in the one that is shown, and changes with it. This takes aethersafha 0.19.1. A desktop that
+  does not say, as any on Wayland, gets MUDRA dark as before
+- **A box at the foot of the sidebar** chooses the theme for abacus alone, or the system's again. The choice is kept in `config.json`
+
+### Changed
+- ⚠ Without a `theme` in `config.json` it is `system` and no longer `mudra-dark`. Who has one in there keeps it
+- Abacus writes `config.json` when a theme is chosen in the window, and only then. Every other setting in it stays, also one that abacus does not know. A file that is no
+  JSON object is not touched
+- The colours of SHANTA light are rupa's own again: rupa 0.2.3 has the readable ones that abacus had for itself, and a darker gold and green
+- cylander 0.2.1 → 0.3.0, setu 0.10.0 → 0.11.0, rupa 0.2.2 → 0.2.3
+
+### Tried
+On agnos 1.59.0 in QEMU on 2026-12-29: through all four themes of the desktop; Mudra light chosen in the window with the keys, which stayed when the desktop's
+theme changed and was there after closing and starting anew. Not on hardware
+
 ## [1.1.1] - 2026-12-29
 
 Shift and Ctrl from an on-screen keyboard, and the window on a small AGNOS machine.

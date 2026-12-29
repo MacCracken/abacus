@@ -2,7 +2,7 @@
 # them.
 #
 # Colours are asked of the theme that is set, at every draw (dh_theme_*). `accent` is a mark and never a colour to read:
-# on the light grounds text in it has a contrast of 2.3 to 3.6. It fills, underlines and outlines. `faint` is below 3.2
+# on the light grounds text in it has a contrast of 3.2 to 3.8. It fills, underlines and outlines. `faint` is below 3.2
 # everywhere and only for ornament.
 
 enum AwSize {
@@ -43,19 +43,55 @@ fn aw_distances(w, h) {
 
 # ---- the theme ----
 
-# Sets the theme of that name, or the default one with a warning.
+# The desktop's, as long as nobody has chosen another one here, or one of rupa's four.
+const AW_THEMES = 5;
+var AW_THEME_IS = 0;              # which of the five
+var AW_THEME_LABELS: i64[5];      # their texts, for a box
+var _AW_DESKTOP: i64[5];          # the name of the desktop's, or "" from one that does not say
+
+# The five as the settings have them, and as they are read.
+fn aw_theme_name(i) {
+    if (i == 1) { return "mudra-dark"; }
+    if (i == 2) { return "mudra-light"; }
+    if (i == 3) { return "shanta-dark"; }
+    if (i == 4) { return "shanta-light"; }
+    return "system";
+}
+fn aw_theme_label(i) {
+    if (i == 1) { return "Mudra dark"; }
+    if (i == 2) { return "Mudra light"; }
+    if (i == 3) { return "Shanta dark"; }
+    if (i == 4) { return "Shanta light"; }
+    return "System theme";
+}
+
+# Takes the one of that name. One that there is none of is the desktop's, with a warning.
 fn aw_theme(name) {
+    AW_THEME_IS = 0;
+    var i = 1;
+    while (i < AW_THEMES) { if (streq(aw_theme_name(i), name) == 1) { AW_THEME_IS = i; } i = i + 1; }
+    if (AW_THEME_IS == 0 && streq(name, "system") == 0) {
+        _abacus_warn("no theme has that name, using the desktop's: ", name, 0);
+    }
+    return _aw_theme_set();
+}
+
+# The desktop shows the theme of that name, "" when it does not say. Is it ours too, then this window has it now.
+fn aw_desktop_theme(name) {
+    var n = 0;
+    while (n < 39) { if (load8(name + n) == 0) { break; } store8(&_AW_DESKTOP + n, load8(name + n)); n = n + 1; }
+    store8(&_AW_DESKTOP + n, 0);
+    return _aw_theme_set();
+}
+
+fn _aw_theme_set() {
+    var name = aw_theme_name(AW_THEME_IS);
+    if (AW_THEME_IS == 0) { name = &_AW_DESKTOP; }
     var t = rupa_theme_by_name(name);
     if (t == 0) {
-        _abacus_warn("no theme has that name, using mudra-dark: ", name, 0);
+        # One that a later desktop has and this program does not know: the colours stay as they are.
+        if (load8(name) != 0) { return rupa_theme_active(); }
         t = rupa_theme_mudra_dark();
-    }
-    if (t == rupa_theme_shanta_light() || streq(rupa_theme_name(t), "shanta-light") == 1) {
-        # rupa has 0x847B6C and 0xB06A3E, which are 3.5 on the ground and below the 4.5 that small text needs.
-        t = rupa_theme_new("shanta-light", 0, rupa_theme_bg(t), rupa_theme_panel(t), rupa_theme_widget(t),
-          rupa_theme_line(t), rupa_theme_ink(t), 0x6E6658, rupa_theme_faint(t), rupa_theme_accent(t), 0x96552D,
-          rupa_theme_held(t), rupa_theme_radius(t), rupa_theme_font(t), rupa_theme_on_accent(t), rupa_theme_scrim(t),
-          rupa_theme_scrim_a(t));
     }
     return rupa_theme_set_active(t);
 }
