@@ -1,0 +1,108 @@
+# error.cyr — what can go wrong between a typed text and a displayed result.
+#
+# A fault is one record that a caller owns and every fallible function takes: the code
+# of the first thing that went wrong, and its message as text for the person who typed.
+# Nothing is allocated for a message, because one is made at every key in the plot field.
+
+enum AbacusErr {
+    ABACUS_OK;
+    ABACUS_ERR_INVALID;          # no expression, or it ends too soon
+    ABACUS_ERR_PARSE;
+    ABACUS_ERR_UNKNOWN_VAR;
+    ABACUS_ERR_UNKNOWN_FN;
+    ABACUS_ERR_DIV_ZERO;
+    ABACUS_ERR_TOO_LONG;
+    ABACUS_ERR_OVERFLOW;
+    ABACUS_ERR_UNDERFLOW;
+    ABACUS_ERR_UNDEFINED;
+    ABACUS_ERR_NOT_INTEGER;
+    ABACUS_ERR_TOO_EXPENSIVE;
+    ABACUS_ERR_UNDECIDED;
+    ABACUS_ERR_RESERVED;
+    ABACUS_ERR_NUMBER;
+    ABACUS_ERR_CONVERSION_FORM;
+    ABACUS_ERR_UNKNOWN_UNIT;
+    ABACUS_ERR_OTHER_UNIT;
+    ABACUS_ERR_INCOMPATIBLE;
+    ABACUS_ERR_ABSOLUTE_ZERO;
+    ABACUS_ERR_NOT_POSITIVE;
+    ABACUS_ERR_NO_RATE;
+    ABACUS_ERR_MEMORY;
+}
+
+# The longest message: two texts of the longest input and the words around them.
+const ABACUS_FAULT_TEXT = 8448;
+
+# { code, length of the text, the text and its NUL }
+enum AbacusFaultLayout {
+    _ABF_CODE = 0;
+    _ABF_LEN = 8;
+    _ABF_TEXT = 16;
+    ABACUS_FAULT_SIZE = 8472;
+}
+
+# A fault with nothing wrong, or 0 when the allocator refuses it.
+fn abacus_fault_new() {
+    var f = alloc(ABACUS_FAULT_SIZE);
+    if (f == 0) { return 0; }
+    abacus_fault_clear(f);
+    return f;
+}
+
+fn abacus_fault_clear(f) {
+    store64(f + _ABF_CODE, ABACUS_OK);
+    store64(f + _ABF_LEN, 0);
+    store8(f + _ABF_TEXT, 0);
+    return 0;
+}
+
+fn abacus_fault_code(f) { return load64(f + _ABF_CODE); }
+
+# The message as a C string: "" with nothing wrong.
+fn abacus_fault_text(f) { return f + _ABF_TEXT; }
+
+# Appends n bytes to the message. What would not fit is left out.
+fn _abacus_say_n(f, p, n) {
+    var len = load64(f + _ABF_LEN);
+    if (n > ABACUS_FAULT_TEXT - len) { n = ABACUS_FAULT_TEXT - len; }
+    memcpy(f + _ABF_TEXT + len, p, n);
+    store8(f + _ABF_TEXT + len + n, 0);
+    store64(f + _ABF_LEN, len + n);
+    return 0;
+}
+fn _abacus_say(f, text) { return _abacus_say_n(f, text, strlen(text)); }
+
+# Starts a message with this code, in place of what was there. Returns 0, as every
+# failing function does.
+fn _abacus_fail(f, code, text) {
+    abacus_fault_clear(f);
+    store64(f + _ABF_CODE, code);
+    return _abacus_say(f, text);
+}
+
+# The codes whose message is always the same.
+fn abacus_fail(f, code) {
+    var text = "Out of memory";
+    switch (code) {
+        case ABACUS_ERR_INVALID: text = "Invalid expression";
+        case ABACUS_ERR_DIV_ZERO: text = "Division by zero";
+        case ABACUS_ERR_TOO_LONG: text = "Expression too long (the limit is 4096 bytes)";
+        case ABACUS_ERR_OVERFLOW: text = "Result is too large";
+        case ABACUS_ERR_UNDERFLOW: text = "Result is too small";
+        case ABACUS_ERR_UNDEFINED: text = "Result is undefined";
+        case ABACUS_ERR_TOO_EXPENSIVE: text = "This would take too long to compute";
+        case ABACUS_ERR_UNDECIDED: text = "This cannot be computed exactly";
+        case ABACUS_ERR_NUMBER: text = "Invalid number";
+        case ABACUS_ERR_CONVERSION_FORM: text = "Write a conversion as: convert 5 km to miles";
+        case ABACUS_ERR_ABSOLUTE_ZERO: text = "Below absolute zero";
+        case ABACUS_ERR_NOT_POSITIVE: text = "Fuel economy must be greater than zero";
+    }
+    return _abacus_fail(f, code, text);
+}
+
+# A message of one text between two others.
+fn abacus_fail_about(f, code, before, name, after) {
+    _abacus_fail(f, code, before);
+    _abacus_say(f, name);
+    return _abacus_say(f, after);
+}

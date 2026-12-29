@@ -1,1 +1,8 @@
+/build/
+/lib/
 /target
+/rust-old/target/
+**/__pycache__/
+core
+core.*
+*.core

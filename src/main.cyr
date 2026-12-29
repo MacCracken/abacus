@@ -1,0 +1,15 @@
+# main.cyr — the entry point.
+#
+# The window is not ported yet: docs/development/roadmap.md has the way there. All that is below
+# it is in src/lib.cyr and has its tests.
+include "src/lib.cyr"
+
+fn main() {
+    alloc_init();
+    var app = abacus_app_open(abacus_data_dir());
+    if (app == 0) { eprint("abacus: out of memory\n", 22); return 1; }
+    eprint("abacus: the window is not ported to Cyrius yet\n", 47);
+    return 1;
+}
+var r = main();
+sys_exit_group(r);

@@ -2,7 +2,7 @@
 
 Desktop calculator and unit converter for AGNOS.
 
-Abacus is the native GUI for the [abaco](https://github.com/MacCracken/abaco) math engine. It provides an egui-based desktop application with expression evaluation, unit conversion, function plotting, and natural language math.
+Abacus is the native GUI for the [abaco](https://github.com/MacCracken/abaco) math engine. It is a desktop application with expression evaluation, unit conversion, function plotting, and natural language math.
 
 | | |
 |---|---|
@@ -17,27 +17,26 @@ Abacus is the native GUI for the [abaco](https://github.com/MacCracken/abaco) ma
 - **Calculation History** — persistent history with click-to-reuse; results can be selected and copied
 - **AGNOS Look** — the MUDRA and SHANTA themes of [rupa](https://github.com/MacCracken/rupa), the design system of the AGNOS desktop, each dark and light
 
+## Status
+
+Abacus is being ported from Rust to [Cyrius](https://github.com/MacCracken/cyrius) 6.7.24. All that is below the window
+is ported: expressions, units, typed questions, sampling of graphs, history, settings. **The window is not**, so the
+program does nothing yet but say so. It comes next, as 3.0.0: the [roadmap](docs/development/roadmap.md). The last
+version with a window is 2026.12.26, frozen in `rust-old/`.
+
+Every result is the 64-bit float nearest to the exact one: `0.1 + 0.2 - 0.3` is 0, and so is `sin(pi)`
+([the error limit](docs/adr/001-one-error-limit.md), [what changed](docs/development/port-conflicts.md)).
+
 ## Dependencies
 
-- **abaco** 1.1 — math engine (tokenizer, functions, number theory, unit registry). The last Rust release; abaco itself is a [Cyrius](https://github.com/MacCracken/cyrius) library since 2.0
-- **eframe/egui** — immediate-mode GUI framework
-- **egui_plot** — function plotting
+- **[abaco](https://github.com/MacCracken/abaco)** 2.11.0 — exact numbers, functions, tokenizer
+- **[dhancha](https://github.com/MacCracken/dhancha)** 0.13.1 — the widgets, for the window to come, with sadish, rupa, rekha, kashi and setu below it. `--no-default-features` builds without them
+- the Cyrius standard library
 
 ## Building
 
-Rust 1.100 or later; `rust-toolchain.toml` pins the version used for development.
-
 ```bash
-cargo build --release
-# Binary: target/release/abacus
-```
-
-## Running
-
-```bash
-cargo run
-# or
-./target/release/abacus
+cyrius deps && cyrius build     # build/abacus
 ```
 
 ## Configuration
@@ -64,35 +63,32 @@ The history is kept in `~/.abacus/history.json`, readable by the user only. One 
 
 ## Architecture
 
-Abacus is a single crate: a library with everything in it, so that tests and benchmarks can drive the application without a window, and a thin binary. The mathematics comes from the `abaco` crate; `engine.rs` and `units.rs` repair what its last Rust release gets wrong (see the [audit](docs/audit/2026-12-26-audit.md)).
-
 ```
 src/
-  main.rs        — entry point: logging, settings, window
-  app.rs         — AbacusApp state, eframe::App impl, sidebar
-  calculator.rs  — calculator panel (expression input + result display)
-  converter.rs   — unit converter panel (category browser, combo boxes)
-  history.rs     — calculation history: persistent list and its view
-  plot.rs        — function plotter: sampling and panel
-  engine.rs      — expression parser and number formatting on top of abaco
-  units.rs       — unit lookup and conversion on top of abaco's registry
-  nl.rs          — natural language input
-  storage.rs     — private, atomic files under ~/.abacus
-  config.rs      — AbacusConfig (settings)
-  theme.rs       — rupa's themes, and the parts all views are made of
-  error.rs       — AbacusError
-tests/ui.rs      — the application driven by clicks and keys
-tests/oracle.rs  — random expressions against two other evaluations
-benches/         — criterion benchmarks
+  main.cyr      — entry point
+  lib.cyr       — everything else, in order
+  engine.cyr    — expressions: our grammar over abaco's exact numbers
+  units.cyr     — the 103 units, finding one by what is typed, conversion
+  nl.cyr        — typed text: questions, conversions, assignments
+  plot.cyr      — sampling of a graph, its range and its axes
+  number.cyr    — the text of a number, both ways
+  app.cyr       — the state of the application, without drawing
+  history.cyr, config.cyr, storage.cyr — the files under ~/.abacus
+  error.cyr, text.cyr — messages; words and blanks
+programs/answers.cyr     — a line of text in, its answer and bits out
+scripts/oracle/truth.py  — the truth: random texts with their exact values
+tests/                   — the suites and benchmarks
+rust-old/                — abacus 2026.12.26, the specification of what to port
 ```
 
 ## Development
 
 ```bash
-make check   # format, lints, tests
-make all     # the same with cargo audit, cargo deny and the docs
-make bench   # benchmarks
+bash scripts/gates.sh            # format, lint, tests, the oracle, the same bits on three targets
+cyrius bench tests/abacus.bcyr   # benchmarks
 ```
+
+The gates need Python 3 and libmpfr, and qemu-aarch64 and wine for the other targets.
 
 ## Reference
 

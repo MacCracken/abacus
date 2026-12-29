@@ -1,0 +1,241 @@
+include "tests/support.cyr"
+
+fn t_precedence() {
+    t_value("2 + 3 * 4", "14");
+    t_value("2 - 3 - 4", "-5");
+    t_value("24 / 4 / 2", "3");
+    t_value("2 ^ 3 ^ 2", "512");
+    # A sign binds looser than a power and a factorial; Rust and abaco have 4 and an error.
+    t_value("-2 ^ 2", "-4");
+    t_value("(-2) ^ 2", "4");
+    t_value("--2 ^ 2", "4");
+    t_value("2 * -3 ^ 2", "-18");
+    t_value("2 ^ -3 ^ 2", "0.001953125");
+    t_value("-5!", "-120");
+    t_value("-50% ^ 2", "-0.25");
+    t_value("-10% of 50", "-5");
+    t_value("10% of -2^2", "-0.4");
+    t_value("2 ^ -1", "0.5");
+    t_value("- - 3", "3");
+    t_bits("2pi", 0x401921FB54442D18);
+    t_value("2(3 + 4)", "14");
+    t_value("(2)(3)", "6");
+    t_value("3! + 3!!", "726");
+    t_value("2 ** 3", "8");
+    t_value("1e3 + .5", "1000.5");
+    t_value("min(2, max(1, 5)) * 2", "4");
+    t_value("mean(1, 2, 3, 6)", "3");
+    t_value("sign(0) + sgn(-3)", "-1");
+    return 0;
+}
+
+fn t_percent_belongs_to_its_own_number() {
+    t_value("15%", "0.15");
+    t_value("200 * 15%", "30");
+    t_value("200 / 50%", "400");
+    t_value("1 / (50%)", "2");
+    t_value("4 ^ 50%", "2");
+    t_value("50% ^ 2", "0.25");
+    t_value("50% + 0.25", "0.75");
+    t_value("50%%", "0.005");
+    t_value("200 + 10%", "200.1");
+    t_value("7 % -3", "-2.93");
+    return 0;
+}
+
+fn t_percent_of() {
+    t_value("15% of 230", "34.5");
+    t_value("10% of 50 + 5", "10");
+    t_value("10% of (50 + 5)", "5.5");
+    t_value("200 + 10% OF 50", "205");
+    t_value("100 / 10% of 50", "20");
+    t_value("10% of 20% of 50", "1");
+    t_value("10% of 50 * 2", "10");
+    t_value("10% of -50", "-5");
+    t_value("10% of 1e308", "1e307");
+    t_error("15% of", "Invalid expression");
+    return 0;
+}
+
+fn t_modulo() {
+    abacus_assign(T_EV, T_F, "n", 3.0);
+    abacus_assign(T_EV, T_F, "m", 10.0);
+    t_value("10 % 3", "1"); t_value("10 % (3)", "1"); t_value("10 % n", "1"); t_value("m % n", "1"); t_value("(10) % sqrt(9)", "1");
+    t_value("17 % (2 + 3)", "2");
+    t_error("5 % 0", "Division by zero");
+    # a - b*floor(a/b), exactly: Rust's was -1, 0.199999999999999 and 2.6372424324143.
+    t_value("-7 % 3", "2");
+    t_value("7 % (-3)", "-2");
+    t_value("10 % 0.2", "0");
+    t_value("1e16 % pi", "2.24742524916237");
+    return 0;
+}
+
+# Each of these had an error past the last digit in every engine that rounds at each step.
+fn t_an_expression_is_rounded_once() {
+    t_value("0.1 + 0.2 - 0.3", "0");
+    t_value("1e16 + 1 - 1e16", "1");
+    t_value("floor(4.35 * 100)", "435");
+    t_value("sqrt(2)^2 - 2", "0");
+    t_value("sin(pi)", "0");
+    t_value("cos(pi / 2)", "0");
+    t_value("tan(pi / 4) - 1", "0");
+    t_value("1.1^100", "13780.6123398223");
+    t_value("acosh(1.0000001)", "0.000447213591773178");
+    t_value("1e400 / 1e399", "10");
+    t_value("171! / 170!", "171");
+    t_value("atan(2^10000)", "1.5707963267949");
+    t_error("1 / (0.1 + 0.2 - 0.3)", "Division by zero");
+    # The nearest f64s, from MPFR at 6,000 bits (scripts/oracle/truth.py)
+    t_bits("exp(1)", 0x4005BF0A8B145769);
+    t_bits("sinh(1)", 0x3FF2CD9FC44EB982);
+    t_bits("sin(1e22)", 0xBFEB453AB76BF397);
+    t_bits("2^0.5", 0x3FF6A09E667F3BCD);
+    return 0;
+}
+
+fn t_what_has_no_value_is_an_error() {
+    t_error("10^400", "Result is too large");
+    t_error("1e999", "Result is too large");
+    t_error("1e308 * 100", "Result is too large");
+    t_error("1e999!", "Result is too large");
+    t_error("171!", "Result is too large");
+    t_error("binomial(9e15, 4e15)", "Result is too large");
+    t_error("0^-1", "Result is undefined");
+    t_error("(-8)^(1/3)", "Result is undefined");
+    t_error("tan(pi / 2)", "Result is undefined");
+    t_error("ln(0)", "Result is undefined");
+    t_error("1 / ln(0)", "Result is undefined");
+    t_error("atanh(1)", "Result is undefined");
+    t_error("(-1)!", "Result is undefined");
+    t_error("prevprime(2)", "Result is undefined");
+    t_error("min((-8)^(1/3), 1)", "Result is undefined");
+    t_error("median((-8)^0.5, 1, 2)", "Result is undefined");
+    t_value("1 / 10^400", "0");
+    t_value("0^0", "1");
+    return 0;
+}
+
+fn t_malformed_expressions() {
+    t_error("", "Invalid expression");
+    t_error("1 +", "Invalid expression");
+    t_error(".", "Invalid expression");
+    t_error("((((", "Invalid expression");
+    t_error("%", "Parse error: Unexpected '%'");
+    t_error("* 3", "Parse error: Unexpected '*'");
+    t_error("2 3", "Parse error: Unexpected '3'");
+    t_error("(1", "Parse error: Missing closing parenthesis");
+    t_error("1)", "Parse error: Unexpected ')'");
+    t_error("1,000", "Parse error: Unexpected ','");
+    t_error("max(1 2)", "Parse error: Unexpected '2'");
+    t_error("1.2.3", "Parse error: Invalid number: 1.2.3");
+    t_error("5 # 3", "Parse error: Unexpected character: #");
+    t_error("3 € 4", "Parse error: Unexpected character: €");
+    t_error("5 < 3", "Parse error: Unexpected '<'");
+    t_error("nope", "Unknown variable: nope");
+    t_error("nope(1)", "Unknown function: nope");
+    t_error("gamma(3)", "Unknown function: gamma");
+    t_error("gcd(4)", "Parse error: Function gcd expects 2 arguments, got 1");
+    t_error("sqrt()", "Parse error: Function sqrt expects 1 argument, got 0");
+    t_error("mean()", "Parse error: Function mean requires at least 1 argument");
+    t_error("1/0", "Division by zero");
+    return 0;
+}
+
+fn t_long_and_deep_input() {
+    var limit = "Expression too long (the limit is 4096 bytes)";
+    t_error(t_repeat("-", 200000, ""), limit);
+    t_error(t_repeat("1+", 2048, "1"), limit);
+    # A token to every byte, and a product between any two
+    t_value(t_repeat("1+", 2047, "1"), "2048");
+    t_value(t_repeat("(1)", 1365, ""), "1");
+    t_value(t_repeat("-", 4095, "1"), "-1");
+    t_value(t_repeat("1^", 255, "1"), "1");
+    t_error(t_repeat("1^", 2047, "1"), "Parse error: Expression too deeply nested");
+    t_error(t_repeat("(", 4096, ""), "Parse error: Expression too deeply nested");
+    t_error(t_repeat("gcd(", 1024, ""), "Parse error: Expression too deeply nested");
+    t_error(t_repeat("1^-(", 1024, ""), "Parse error: Expression too deeply nested");
+    t_error(t_repeat("1% of ", 682, ""), "Parse error: Expression too deeply nested");
+    # More arguments than abaco's own calls take
+    t_value(str_cstr(str_cat(str_from("mean(1"), str_from(t_repeat(",3", 99, ")")))), "2.98");
+    return 0;
+}
+
+fn t_integer_functions() {
+    t_value("2 totient(12) + 1", "9");
+    t_value("gcd(12, lcm(4, 6)) ^ 2", "144");
+    t_value("gcd(-32, 48)", "16");
+    t_value("lcm(0, 5)", "0");
+    t_value("isprime(nextprime(100)) + isprime(100)", "1");
+    t_value("prevprime(100)", "97");
+    t_value("fib(10) + factorial(5)", "175");
+    t_value("isprime(-7) + isprime(2.5)", "0");
+    t_value("choose(5, 9)", "0");
+    t_value("choose(1000000, 999999)", "1000000");
+    t_value("0!", "1");
+    t_value("totient(9007199254740881)", "9007199254740880");
+    # Python: float(math.comb(n, k)), float(math.factorial(n)), float(math.lcm(a, b))
+    t_bits("binomial(100, 50)", f64_parse("1.008913445455642e29"));
+    t_bits("binomial(130, 65)", f64_parse("9.50676258279607e37"));
+    t_bits("binomial(200, 100)", f64_parse("9.054851465610328e58"));
+    t_bits("choose(1000, 500)", f64_parse("2.7028824094543655e299"));
+    t_bits("choose(63, 31)", f64_parse("916312070471295267"));
+    t_bits("lcm(9007199254740881, 9007199254740847)", f64_parse("8.112963841460438e31"));
+    t_bits("20!", f64_parse("2432902008176640000"));
+    t_bits("100!", f64_parse("9.332621544394415e157"));
+    t_bits("170!", f64_parse("7.257415615307999e306"));
+    t_bits("fib(94)", f64_parse("19740274219868223167"));
+    t_bits("3.5!", f64_parse("11.631728396567448"));
+    # A text is exact, so these are not refused as they were when each was an f64.
+    t_value("isprime(9007199254740993)", "0");
+    t_value("nextprime(9007199254740881) - 9007199254740881", "116");
+    var more = " needs whole numbers, and none past 9223372036854775807";
+    t_error("gcd(2.5, 5)", str_cstr(str_cat(str_from("gcd"), str_from(more))));
+    t_error("nextprime(1e30)", str_cstr(str_cat(str_from("nextprime"), str_from(more))));
+    t_error("binomial(1e19, 5e18)", str_cstr(str_cat(str_from("binomial"), str_from(more))));
+    t_error("fib(-1)", str_cstr(str_cat(str_from("fib"), str_from(more))));
+    return 0;
+}
+
+fn t_names() {
+    assert_eq(abacus_assign(T_EV, T_F, "pi", 1.0), 0, "pi");
+    t_same(abacus_fault_text(T_F), "'pi' is built in and cannot be assigned", "pi");
+    assert_eq(abacus_assign(T_EV, T_F, "Pi", 1.0), 0, "Pi");
+    assert_eq(abacus_assign(T_EV, T_F, "E", 1.0), 0, "E");
+    assert_eq(abacus_assign(T_EV, T_F, "TAU", 1.0), 0, "TAU");
+    t_value("SQRT(16) + Sin(0)", "4");
+    t_value("GCD(12, 18)", "6");
+    t_bits("2 Pi", 0x401921FB54442D18);
+    abacus_assign(T_EV, T_F, "k", 1.0);
+    t_error("K", "Unknown variable: K");
+    t_bits("2e", 0x4015BF0A8B145769);
+    t_bits("3e + 1", 0x40224F47E84F418F);
+    t_value("2exp(0)", "2");
+    t_value("2e3", "2000");
+    t_value("2e-3", "0.002");
+    t_value("2.5E+2", "250");
+    abacus_assign(T_EV, T_F, "x2e", 7.0);
+    abacus_assign(T_EV, T_F, "a1", 1.0);
+    t_value("x2e + a1", "8");
+    # A variable is the f64 it holds, and not the text it was made from.
+    abacus_assign(T_EV, T_F, "tenth", 0.1);
+    t_value("tenth - 0.1", "5.55111512312578e-18");
+    return 0;
+}
+
+fn main() {
+    t_init();
+    t_precedence();
+    t_percent_belongs_to_its_own_number();
+    t_percent_of();
+    t_modulo();
+    t_an_expression_is_rounded_once();
+    t_what_has_no_value_is_an_error();
+    t_malformed_expressions();
+    t_long_and_deep_input();
+    t_integer_functions();
+    t_names();
+    return t_end();
+}
+var r = main();
+sys_exit_group(r);

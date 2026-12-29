@@ -1,0 +1,12 @@
+# lib.cyr — all of abacus but its entry point, in the order the parts need each other.
+include "src/error.cyr"
+include "src/text.cyr"
+include "src/number.cyr"
+include "src/engine.cyr"
+include "src/units.cyr"
+include "src/nl.cyr"
+include "src/plot.cyr"
+include "src/storage.cyr"
+include "src/config.cyr"
+include "src/history.cyr"
+include "src/app.cyr"

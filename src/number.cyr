@@ -1,0 +1,174 @@
+# number.cyr — the text of a number, both ways.
+
+# 2^53, the first integer whose neighbours an f64 can no longer tell apart.
+var _ABACUS_INT_LIMIT = 9007199254740992.0;
+
+# The most bytes abacus_format_buf writes, its NUL included.
+const ABACUS_NUMBER_TEXT = 40;
+
+# x for display, as a C string at buf. Returns its length.
+#
+# A whole number that an f64 holds exactly is written out. Everything else has 15
+# significant digits, the most that every decimal keeps on its way through an f64: the
+# f64's exact value rounded once, ties to even. Past 10^15 and below 10^-6 there is an
+# exponent.
+fn abacus_format_buf(x: f64, buf) {
+    if (f64_eq(f64_trunc(x), x) == 1 && f64_lt(f64_abs(x), _ABACUS_INT_LIMIT) == 1) {
+        return _abacus_format_int(f64_to(x), buf);
+    }
+    var t[40];
+    # "-d.dddddddddddddde-ddd": one digit, the point, 14 digits, the exponent
+    var n = fmt_float_exp_buf(x, &t, 14);
+    store8(&t + n, 0);
+    # The largest f64s round up past themselves: they get the digits that read back.
+    var limit = f64_abs(f64_parse(&t));
+    var digits[24];
+    var exp = 0;
+    var count = 0;
+    if (f64_eq(f64_sub(limit, limit), 0.0) == 1) {
+        var i = 0;
+        if (load8(&t) == 45) { i = 1; }
+        while (i < n && load8(&t + i) != 101) {
+            var c = load8(&t + i);
+            if (c != 46) { store8(&digits + count, c); count = count + 1; }
+            i = i + 1;
+        }
+        i = i + 1;
+        var down = 0;
+        if (load8(&t + i) == 45) { down = 1; i = i + 1; }
+        while (i < n) { exp = exp * 10 + load8(&t + i) - 48; i = i + 1; }
+        if (down == 1) { exp = 0 - exp; }
+        while (count > 1 && load8(&digits + count - 1) == 48) { count = count - 1; }
+    } else {
+        count = fmt_float_digits_buf(f64_abs(x), &digits, 1, &exp);
+    }
+    return _abacus_layout(f64_lt(x, 0.0), &digits, count, exp, buf);
+}
+
+fn _abacus_format_int(v, buf) {
+    var t[24];
+    var n = 0;
+    var m = v;
+    if (m < 0) { m = 0 - m; }
+    if (m == 0) { store8(&t, 48); n = 1; }
+    while (m > 0) { store8(&t + n, 48 + m % 10); m = m / 10; n = n + 1; }
+    var o = 0;
+    if (v < 0) { store8(buf, 45); o = 1; }
+    while (n > 0) { n = n - 1; store8(buf + o, load8(&t + n)); o = o + 1; }
+    store8(buf + o, 0);
+    return o;
+}
+
+# `count` digits, the first of them at 10^exp, written out from 10^-6 to below 10^15 and
+# with an exponent elsewhere.
+fn _abacus_layout(negative, digits, count, exp, buf) {
+    var o = 0;
+    if (negative == 1) { store8(buf, 45); o = 1; }
+    var i = 0;
+    if (exp >= 0 - 6 && exp < 15) {
+        if (exp < 0) {
+            store8(buf + o, 48);
+            store8(buf + o + 1, 46);
+            o = o + 2;
+            var z = exp + 1;
+            while (z < 0) { store8(buf + o, 48); o = o + 1; z = z + 1; }
+            exp = 0 - 1;
+        }
+        while (i < count || i <= exp) {
+            if (i == exp + 1 && i > 0) { store8(buf + o, 46); o = o + 1; }
+            var c = 48;
+            if (i < count) { c = load8(digits + i); }
+            store8(buf + o, c);
+            o = o + 1;
+            i = i + 1;
+        }
+        store8(buf + o, 0);
+        return o;
+    }
+    while (i < count) {
+        if (i == 1) { store8(buf + o, 46); o = o + 1; }
+        store8(buf + o, load8(digits + i));
+        o = o + 1;
+        i = i + 1;
+    }
+    store8(buf + o, 101);
+    return o + 1 + _abacus_format_int(exp, buf + o + 1);
+}
+
+# x for display, as a Str of its own.
+fn abacus_format(x: f64): Str {
+    var buf[40];
+    return str_from_buf(&buf, abacus_format_buf(x, &buf));
+}
+
+#inline
+fn _abacus_is_digit(c) { return c >= 48 && c <= 57; }
+
+# The length of the decimal at p, of at most n bytes, if all n of them are one: digits
+# with at most one point, and an exponent. Without a sign. 1 or 0.
+fn _abacus_is_decimal(p, n) {
+    var i = 0;
+    var digits = 0;
+    while (i < n && _abacus_is_digit(load8(p + i))) { i = i + 1; digits = digits + 1; }
+    if (i < n && load8(p + i) == 46) {
+        i = i + 1;
+        while (i < n && _abacus_is_digit(load8(p + i))) { i = i + 1; digits = digits + 1; }
+    }
+    if (digits == 0) { return 0; }
+    if (i == n) { return 1; }
+    if ((load8(p + i) | 32) != 101) { return 0; }
+    i = i + 1;
+    if (i < n && (load8(p + i) == 43 || load8(p + i) == 45)) { i = i + 1; }
+    if (i == n) { return 0; }
+    while (i < n && _abacus_is_digit(load8(p + i))) { i = i + 1; }
+    return i == n;
+}
+
+# Reads the n bytes at p, blanks around them aside, as a plain number that may have commas
+# between its thousands: the decimal without them, as a C string at `out` (n + 1 bytes),
+# with a "-" in front if it is negative. 1, or 0 for anything else: a comma elsewhere, a
+# number past the largest f64, and one below the smallest that is not 0.
+fn abacus_number(p, n, out) {
+    while (n > 0 && _abacus_blank(p, n) > 0) { var b = _abacus_blank(p, n); p = p + b; n = n - b; }
+    while (n > 0 && (load8(p + n - 1) == 32 || (load8(p + n - 1) >= 9 && load8(p + n - 1) <= 13))) { n = n - 1; }
+    if (n == 0 || n > ABACUS_MAX_INPUT) { return 0; }
+    var o = 0;
+    if (load8(p) == 45 || load8(p) == 43) {
+        if (load8(p) == 45) { store8(out, 45); o = 1; }
+        p = p + 1;
+        n = n - 1;
+    }
+    var start = o;
+    # The whole part: groups of three after the first comma.
+    var i = 0;
+    var group = 0;
+    var grouped = 0;
+    while (i < n && (_abacus_is_digit(load8(p + i)) || load8(p + i) == 44)) {
+        if (load8(p + i) == 44) {
+            if (group == 0 || group > 3 || (grouped == 1 && group != 3)) { return 0; }
+            grouped = 1;
+            group = 0;
+        } else {
+            store8(out + o, load8(p + i));
+            o = o + 1;
+            group = group + 1;
+        }
+        i = i + 1;
+    }
+    if (grouped == 1 && group != 3) { return 0; }
+    memcpy(out + o, p + i, n - i);
+    o = o + n - i;
+    store8(out + o, 0);
+    if (_abacus_is_decimal(out + start, o - start) == 0) { return 0; }
+
+    var x = f64_parse_n(out + start, o - start);
+    if (f64_eq(f64_sub(x, x), 0.0) == 0) { return 0; }
+    if (f64_eq(x, 0.0) == 0) { return 1; }
+    # Only a number whose digits are all 0 is 0.
+    i = start;
+    while (i < o && (load8(out + i) | 32) != 101) {
+        if (load8(out + i) >= 49 && load8(out + i) <= 57) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}

@@ -1,0 +1,87 @@
+# support.cyr — what the tests share.
+include "lib/assert.cyr"
+include "src/lib.cyr"
+
+var T_EV = 0;
+var T_F = 0;
+var T_Q = 0;
+
+fn t_init() {
+    alloc_init();
+    abacus_units_init();
+    T_EV = abacus_engine_new();
+    T_F = abacus_fault_new();
+    T_Q = abacus_query_new();
+    sakshi_set_level(SK_ERROR);
+    return 0;
+}
+
+fn t_end() {
+    var failed = assert_summary();
+    if (failed > 0) { return 1; }
+    return 0;
+}
+
+fn t_same(got, want, what) {
+    if (streq(got, want) == 0) {
+        var sb = str_builder_new();
+        str_builder_add_cstr(sb, what);
+        str_builder_add_cstr(sb, ": got ");
+        str_builder_add_cstr(sb, got);
+        str_builder_add_cstr(sb, ", want ");
+        str_builder_add_cstr(sb, want);
+        what = str_data(str_builder_build(sb));
+    }
+    return assert(streq(got, want) == 1, what);
+}
+
+# `text` comes to a value that is written `want`.
+fn t_value(text, want) {
+    var x = abacus_eval(T_EV, T_F, text);
+    if (abacus_fault_code(T_F) != ABACUS_OK) { return t_same(abacus_fault_text(T_F), want, text); }
+    return t_same(str_data(abacus_format(x)), want, text);
+}
+
+# `text` comes to the f64 of these bits.
+fn t_bits(text, want) {
+    var x = abacus_eval(T_EV, T_F, text);
+    assert_eq(abacus_fault_code(T_F), ABACUS_OK, text);
+    return assert_eq(x, want, text);
+}
+
+# `text` has no value, for this reason.
+fn t_error(text, want) {
+    abacus_eval(T_EV, T_F, text);
+    assert(abacus_fault_code(T_F) != ABACUS_OK, text);
+    return t_same(abacus_fault_text(T_F), want, text);
+}
+
+# `count` times `part`, then `end`.
+fn t_repeat(part, count, end) {
+    var n = strlen(part);
+    var p = alloc(n * count + strlen(end) + 1);
+    var i = 0;
+    while (i < count) { memcpy(p + i * n, part, n); i = i + 1; }
+    memcpy(p + n * count, end, strlen(end) + 1);
+    return p;
+}
+
+# A new directory under build/, whose name no other test process has.
+var T_DIRS = 0;
+fn t_dir() {
+    var p = alloc(64);
+    var n = _abacus_put(p, 0, "build/tmp-");
+    n = n + _abacus_format_int(sys_getpid(), p + n);
+    n = _abacus_put(p, n, "-");
+    T_DIRS = T_DIRS + 1;
+    _abacus_format_int(T_DIRS, p + n);
+    xmkdir_p(p, 448);
+    return p;
+}
+fn t_write(path, text) { return file_write_all(path, text, strlen(text)); }
+fn t_read(path) {
+    var n = 0;
+    var p = file_read_whole(path, &n);
+    if (p == 0) { return "(none)"; }
+    return p;
+}

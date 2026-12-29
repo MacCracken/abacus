@@ -1,0 +1,249 @@
+# app.cyr — the state of the application, and what its views do to it. Nothing here draws or
+# waits: a front end shows this state and calls these functions.
+
+enum AbacusView { ABACUS_VIEW_CALCULATOR; ABACUS_VIEW_CONVERTER; ABACUS_VIEW_HISTORY; }
+
+# A text field: a C string of one byte more than an expression may have, so that a longer
+# paste is refused with a message and not cut to a different expression.
+const ABACUS_FIELD = 4104;
+
+enum AbacusAppLayout {
+    ABACUS_APP_VIEW = 0;
+    ABACUS_APP_ENGINE = 8;
+    ABACUS_APP_FAULT = 16;
+    ABACUS_APP_QUERY = 24;
+    ABACUS_APP_INPUT = 32;            # the calculator: its field, result (Str) and error (C string)
+    ABACUS_APP_RESULT = 40;
+    ABACUS_APP_ERROR = 48;
+    ABACUS_APP_FOCUS_INPUT = 56;      # its field takes the keyboard in the next frame
+    ABACUS_APP_VALUE = 64;            # the converter: its field, units (or 0), result and error
+    ABACUS_APP_FROM = 72;
+    ABACUS_APP_TO = 80;
+    ABACUS_APP_CONVERTED = 88;
+    ABACUS_APP_CONVERT_ERROR = 96;
+    ABACUS_APP_CATEGORY = 104;
+    ABACUS_APP_UNRECORDED = 112;      # the conversion shown is not in the history yet
+    ABACUS_APP_HISTORY = 120;
+    ABACUS_APP_CONFIRM_CLEAR = 128;   # the history view asks whether to delete everything
+    ABACUS_APP_PLOTTER = 136;         # whether there is a plotter: its field, plot and error
+    ABACUS_APP_PLOT_INPUT = 144;
+    ABACUS_APP_PLOT = 152;
+    ABACUS_APP_PLOT_ERROR = 160;
+    ABACUS_APP_SIZE = 168;
+}
+
+fn abacus_app_get(app, field) { return load64(app + field); }
+
+# The application with these settings and this history, or 0 when the allocator refuses it.
+fn abacus_app_new(config, history) {
+    if (config == 0 || history == 0) { return 0; }
+    var app = alloc(ABACUS_APP_SIZE);
+    if (app == 0) { return 0; }
+    var i = 0;
+    while (i < ABACUS_APP_SIZE) { store64(app + i, 0); i = i + 8; }
+    abacus_units_init();
+    store64(app + ABACUS_APP_ENGINE, abacus_engine_new());
+    store64(app + ABACUS_APP_FAULT, abacus_fault_new());
+    store64(app + ABACUS_APP_QUERY, abacus_query_new());
+    store64(app + ABACUS_APP_INPUT, _abacus_field_new());
+    store64(app + ABACUS_APP_ERROR, abacus_fault_new());
+    store64(app + ABACUS_APP_FOCUS_INPUT, 1);
+    store64(app + ABACUS_APP_VALUE, _abacus_field_new());
+    store64(app + ABACUS_APP_CONVERT_ERROR, abacus_fault_new());
+    store64(app + ABACUS_APP_HISTORY, history);
+    store64(app + ABACUS_APP_PLOTTER, abacus_config_plotter(config));
+    store64(app + ABACUS_APP_PLOT_INPUT, _abacus_field_new());
+    store64(app + ABACUS_APP_PLOT, abacus_plot_new());
+    store64(app + ABACUS_APP_PLOT_ERROR, abacus_fault_new());
+    if (load64(app + ABACUS_APP_ENGINE) == 0 || load64(app + ABACUS_APP_FAULT) == 0
+      || load64(app + ABACUS_APP_QUERY) == 0) {
+        return 0;
+    }
+    if (load64(app + ABACUS_APP_INPUT) == 0 || load64(app + ABACUS_APP_ERROR) == 0
+      || load64(app + ABACUS_APP_VALUE) == 0) {
+        return 0;
+    }
+    if (load64(app + ABACUS_APP_CONVERT_ERROR) == 0 || load64(app + ABACUS_APP_PLOT_INPUT) == 0) { return 0; }
+    if (load64(app + ABACUS_APP_PLOT) == 0 || load64(app + ABACUS_APP_PLOT_ERROR) == 0) { return 0; }
+    return app;
+}
+
+# The application with the settings and the history of `dir`, which may be 0.
+fn abacus_app_open(dir) {
+    var config = abacus_config_load(dir);
+    if (config == 0) { return 0; }
+    return abacus_app_new(config, abacus_history_load(dir, abacus_config_max_history(config)));
+}
+
+fn _abacus_field_new() {
+    var p = alloc(ABACUS_FIELD);
+    if (p != 0) { store8(p, 0); }
+    return p;
+}
+
+# Puts a text into a field, at most as much as it takes.
+fn abacus_field_set(field, text) {
+    var n = strlen(text);
+    if (n > ABACUS_MAX_INPUT + 1) { n = ABACUS_MAX_INPUT + 1; }
+    memcpy(field, text, n);
+    store8(field + n, 0);
+    return 0;
+}
+
+# Switches to another view.
+fn abacus_app_show(app, view) {
+    # The value field may never see that it lost the focus.
+    if (load64(app + ABACUS_APP_VIEW) == ABACUS_VIEW_CONVERTER && view != ABACUS_VIEW_CONVERTER) {
+        abacus_app_record(app);
+    }
+    store64(app + ABACUS_APP_FOCUS_INPUT, view == ABACUS_VIEW_CALCULATOR);
+    store64(app + ABACUS_APP_CONFIRM_CLEAR, 0);
+    store64(app + ABACUS_APP_VIEW, view);
+    return 0;
+}
+
+# The text of the calculator's field has changed: the answer belonged to it as it was.
+fn abacus_app_edited(app) {
+    store64(app + ABACUS_APP_RESULT, 0);
+    return abacus_fault_clear(load64(app + ABACUS_APP_ERROR));
+}
+
+# Takes an entry of the history back into the calculator. An assignment is not evaluated:
+# `x = x + 1` would change x once more.
+fn abacus_app_reuse(app, input) {
+    abacus_app_show(app, ABACUS_VIEW_CALCULATOR);
+    abacus_app_edited(app);
+    abacus_field_set(load64(app + ABACUS_APP_INPUT), input);
+    var q = load64(app + ABACUS_APP_QUERY);
+    if (abacus_parse(load64(app + ABACUS_APP_FAULT), input, q) == 1 && abacus_query_kind(q) == ABACUS_ASSIGNMENT) {
+        return 0;
+    }
+    return abacus_app_evaluate(app);
+}
+
+# Evaluates what is in the calculator's field: 1, or 0 with an error to show or nothing to
+# evaluate.
+fn abacus_app_evaluate(app) {
+    abacus_app_edited(app);
+    var input = load64(app + ABACUS_APP_INPUT);
+    var f = load64(app + ABACUS_APP_ERROR);
+    # Before the blanks around it are gone: the field cuts what is longer, maybe at one, and
+    # what is left would be another expression.
+    var n = strlen(input);
+    if (n > ABACUS_MAX_INPUT) { return abacus_fail(f, ABACUS_ERR_TOO_LONG); }
+    while (n > 0 && _abacus_blank(input, n) > 0) { var b = _abacus_blank(input, n); input = input + b; n = n - b; }
+    while (n > 0 && _abacus_blank(input + n - 1, 1) > 0) { n = n - 1; }
+    if (n == 0) { return 0; }
+    var text = str_from_buf(input, n);
+    if (text == 0) { return abacus_fail(f, ABACUS_ERR_MEMORY); }
+    var result = abacus_app_answer(app, str_data(text), f);
+    if (result == 0) { return 0; }
+    store64(app + ABACUS_APP_RESULT, result);
+    abacus_history_push(load64(app + ABACUS_APP_HISTORY), text, result);
+    return 1;
+}
+
+# What `input`, a C string, comes to: a Str, or 0 with the fault set.
+fn abacus_app_answer(app, input, f): Str {
+    var ev = load64(app + ABACUS_APP_ENGINE);
+    var q = load64(app + ABACUS_APP_QUERY);
+    if (abacus_parse(f, input, q) == 0) { return 0; }
+    var kind = abacus_query_kind(q);
+    if (kind == ABACUS_CONVERSION) {
+        return abacus_convert(ev, f, abacus_query_number(q), abacus_query_from(q), abacus_query_to(q));
+    }
+    if (kind == ABACUS_CURRENCY) {
+        abacus_fail_about(f, ABACUS_ERR_NO_RATE, "No exchange rates available for ", abacus_query_from(q), " to ");
+        _abacus_say(f, abacus_query_to(q));
+        return 0;
+    }
+    var x = abacus_eval(ev, f, abacus_query_expr(q));
+    if (abacus_fault_code(f) != ABACUS_OK) { return 0; }
+    if (kind == ABACUS_ASSIGNMENT) {
+        if (abacus_assign(ev, f, abacus_query_name(q), x) == 0) { return 0; }
+        if (load64(app + ABACUS_APP_PLOTTER) == 1) { abacus_app_plot(app); }
+    }
+    return abacus_format(x);
+}
+
+# Converts what the converter's fields have. Called at every key, so it leaves the history
+# alone: abacus_app_record puts the conversion there.
+fn abacus_app_convert(app) {
+    store64(app + ABACUS_APP_UNRECORDED, 0);
+    store64(app + ABACUS_APP_CONVERTED, 0);
+    var f = load64(app + ABACUS_APP_CONVERT_ERROR);
+    abacus_fault_clear(f);
+    var value = load64(app + ABACUS_APP_VALUE);
+    var n = strlen(value);
+    var i = 0;
+    while (i < n && _abacus_blank(value + i, n - i) > 0) { i = i + _abacus_blank(value + i, n - i); }
+    if (i == n) { return 0; }
+    var number = load64(app + ABACUS_APP_QUERY) + _ABQ_NUMBER;
+    if (n > ABACUS_MAX_INPUT || abacus_number(value, n, number) == 0) { return abacus_fail(f, ABACUS_ERR_NUMBER); }
+    var from = load64(app + ABACUS_APP_FROM);
+    var to = load64(app + ABACUS_APP_TO);
+    if (from == 0 || to == 0) { return 0; }
+    var result = abacus_convert(load64(app + ABACUS_APP_ENGINE), f, number, abacus_unit_name(from),
+      abacus_unit_name(to));
+    if (result == 0) { return 0; }
+    store64(app + ABACUS_APP_CONVERTED, result);
+    store64(app + ABACUS_APP_UNRECORDED, 1);
+    return 1;
+}
+
+# A unit was chosen for one of the two sides, ABACUS_APP_FROM or ABACUS_APP_TO.
+fn abacus_app_choose(app, side, unit) {
+    store64(app + side, unit);
+    abacus_app_convert(app);
+    return abacus_app_record(app);
+}
+
+fn abacus_app_swap(app) {
+    var from = load64(app + ABACUS_APP_FROM);
+    store64(app + ABACUS_APP_FROM, load64(app + ABACUS_APP_TO));
+    store64(app + ABACUS_APP_TO, from);
+    abacus_app_convert(app);
+    return abacus_app_record(app);
+}
+
+# Another category begins without units.
+fn abacus_app_category(app, category) {
+    if (load64(app + ABACUS_APP_CATEGORY) == category) { return 0; }
+    abacus_app_record(app);
+    store64(app + ABACUS_APP_CATEGORY, category);
+    store64(app + ABACUS_APP_FROM, 0);
+    store64(app + ABACUS_APP_TO, 0);
+    store64(app + ABACUS_APP_CONVERTED, 0);
+    return abacus_fault_clear(load64(app + ABACUS_APP_CONVERT_ERROR));
+}
+
+# Puts the conversion that is shown into the history, as text the calculator reads. Also to
+# be called at the end of the program.
+fn abacus_app_record(app) {
+    if (load64(app + ABACUS_APP_UNRECORDED) == 0) { return 0; }
+    store64(app + ABACUS_APP_UNRECORDED, 0);
+    var sb = str_builder_new();
+    if (sb == 0) { return 0; }
+    str_builder_add(sb, str_trim(str_from(load64(app + ABACUS_APP_VALUE))));
+    str_builder_add_cstr(sb, " ");
+    str_builder_add_cstr(sb, abacus_unit_name(load64(app + ABACUS_APP_FROM)));
+    str_builder_add_cstr(sb, " to ");
+    str_builder_add_cstr(sb, abacus_unit_name(load64(app + ABACUS_APP_TO)));
+    return abacus_history_push(load64(app + ABACUS_APP_HISTORY), str_builder_build(sb),
+      load64(app + ABACUS_APP_CONVERTED));
+}
+
+# Samples the plotted expression again, after it or a variable has changed.
+fn abacus_app_plot(app) {
+    return abacus_plot_update(load64(app + ABACUS_APP_PLOT), load64(app + ABACUS_APP_ENGINE),
+      load64(app + ABACUS_APP_PLOT_ERROR),
+      load64(app + ABACUS_APP_PLOT_INPUT));
+}
+
+# Another range of x has come into view.
+fn abacus_app_plot_range(app, low: f64, high: f64) {
+    if (abacus_plot_can_show(low, high) == 0) { return 0; }
+    var text = load64(app + ABACUS_APP_PLOT_INPUT);
+    return abacus_plot_show(load64(app + ABACUS_APP_PLOT), load64(app + ABACUS_APP_ENGINE),
+      load64(app + ABACUS_APP_FAULT), text, low, high);
+}

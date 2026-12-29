@@ -1,0 +1,645 @@
+# engine.cyr — expressions: abaco's numbers and functions under a grammar of our own.
+#
+# Every value is the f64 nearest to the exact one: the text is taken for the real number
+# it describes, that number is computed exactly or inside a proven bound, and it is
+# rounded once (docs/adr/001-one-error-limit.md). So 0.1 + 0.2 - 0.3 is 0, and so is
+# sin(pi). A variable is the f64 it holds.
+#
+# The numbers are abaco's (its src/real.cyr), and so are the tokens, the functions and the
+# passes at a rising precision. The grammar is not, because Evaluator_eval_exact reads
+# `200 / 50%` as (200 / 50)% and knows no `15% of 230`. The steps of its parser that are
+# called here (_eval_*, _ex_*, _xr_*) are private to it: cyrius.lock holds the version
+# they were read in, and a later one that renames them does not compile.
+#
+# From the tightest: numbers, names, calls and parentheses; `!`, `%` as percent and `% of`;
+# `^` from the right, whose exponent may have a sign; signs; `*`, `/`, `%` as modulo and
+# products without a sign; `+` and `-`. So -2^2 is -4 and -5! is -120, as in mathematics.
+# abaco has a sign bind tighter than `^`, which makes them 4 and undefined.
+
+# The longest text that is read, in bytes.
+const ABACUS_MAX_INPUT = 4096;
+
+# How deep parentheses, calls and powers may be nested.
+const ABACUS_MAX_DEPTH = 256;
+
+# The factors of a binomial and the steps of a Fibonacci number that are worked out. With
+# more of them the result is past 2^4000.
+const _ABACUS_STEPS = 6000;
+
+# An evaluator, or 0 when the allocator refuses it.
+fn abacus_engine_new() {
+    # abaco reads 1,024 tokens. A text of 4,096 bytes has at most that many, and a `*`
+    # put in between any two.
+    ABACO_MAX_TOKENS = 2 * ABACUS_MAX_INPUT;
+    return Evaluator_new();
+}
+
+# The f64 nearest to the value of `text`, or 0 with the fault set.
+fn abacus_eval(ev, f, text): f64 {
+    if (abacus_prepare(ev, f, text) == 0) { return 0.0; }
+    return abacus_value(ev, f);
+}
+
+# Reads `text`, to be evaluated any number of times by abacus_value until the next text is
+# read. The text has to stay where it is. 1, or 0 with the fault set.
+fn abacus_prepare(ev, f, text) {
+    abacus_fault_clear(f);
+    if (strlen(text) > ABACUS_MAX_INPUT) { return abacus_fail(f, ABACUS_ERR_TOO_LONG); }
+    var nt = _eval_read(ev, text);
+    if (nt == 0) { return _abacus_unread(ev, f, text); }
+    # The names of functions match in any case, those of variables do not.
+    var toks = eval_toks(ev);
+    var i = 1;
+    while (i < nt) {
+        if (tok_type(toks, i) == TOK_LPAREN && tok_type(toks, i - 1) == TOK_IDENT) {
+            str_lower_cstr_inplace(tok_val(toks, i - 1));
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# Why the tokenizer refused the text.
+fn _abacus_unread(ev, f, text) {
+    var err = eval_err(ev);
+    if (err == ABACO_ERR_NOMEM) { return abacus_fail(f, ABACUS_ERR_MEMORY); }
+    if (err == ABACO_ERR_MATH) { return abacus_fail(f, ABACUS_ERR_OVERFLOW); }
+    var at = eval_err_at(ev);
+    if (err != ABACO_ERR_PARSE || at < 0 || load8(text + at) == 0) { return abacus_fail(f, ABACUS_ERR_INVALID); }
+    # A point without a digit
+    if (load8(text + at) == 46) { return abacus_fail(f, ABACUS_ERR_INVALID); }
+    _abacus_fail(f, ABACUS_ERR_PARSE, "Parse error: Unexpected character: ");
+    return _abacus_say_n(f, text + at, _abacus_char_len(text + at));
+}
+
+# The bytes of the UTF-8 character at p, a C string's. A byte that begins none counts for one.
+fn _abacus_char_len(p) {
+    var c = load8(p);
+    var n = 1;
+    if (c >= 0xC2 && c < 0xE0) { n = 2; }
+    if (c >= 0xE0 && c < 0xF0) { n = 3; }
+    if (c >= 0xF0 && c < 0xF5) { n = 4; }
+    var i = 1;
+    while (i < n) {
+        if ((load8(p + i) & 0xC0) != 0x80) { return 1; }
+        i = i + 1;
+    }
+    return n;
+}
+
+# The f64 nearest to the value of the text that was read, or 0 with the fault set.
+fn abacus_value(ev, f): f64 {
+    var c = _eval_real(ev);
+    if (c == 0) { abacus_fail(f, ABACUS_ERR_MEMORY); return 0.0; }
+    _xr_begin(c);
+    return _abacus_run(ev, c, f, 0);
+}
+
+# The passes of abaco's Evaluator_eval_exact, over our own grammar, or over a conversion
+# if `job` is one (units.cyr): at 128 bits, at 320, and at 1,280 and as many more as the
+# exponents met need, until the bound of the result rounds to one f64. The work counts on
+# from what _xr_begin or an earlier run left.
+fn _abacus_run(ev, c, f, job): f64 {
+    abacus_fault_clear(f);
+    var nt = 0;
+    if (job == 0) {
+        nt = eval_ntoks(ev);
+        # A number alone was rounded once when it was read, whatever its length.
+        if (nt == 1 && tok_type(eval_toks(ev), 0) == TOK_NUMBER) {
+            return _abacus_finite(f, tok_val(eval_toks(ev), 0));
+        }
+    }
+    var pass = 1;
+    var prec = _XR_FIRST;
+    var top = 0;
+    var low = 0;
+    loop {
+        _xr_pass(c, prec, pass > 2);
+        _eval_rewind(ev, nt);
+        abacus_fault_clear(f);
+        var bits = _abacus_pass(ev, c, f, job);
+        var code = load64(c + _XC_CODE);
+        var more = 0;
+        if (load64(c + _XC_TOP) > top && top < _XR_TOP) {
+            top = _xr_min(load64(c + _XC_TOP), _XR_TOP);
+            more = 1;
+        }
+        if (0 - load64(c + _XC_LOW) > low && low < _XR_TOP) {
+            low = _xr_min(0 - load64(c + _XC_LOW), _XR_TOP);
+            more = 1;
+        }
+        if (0 - load64(c + _XC_LOW) > _XR_TOP && top < _XR_TOP) {
+            top = _XR_TOP;
+            more = 1;
+        }
+        if (code != _XR_RETRY && (code != _XR_UNDECIDED || pass < 3 || more == 0)) { return bits; }
+        if (_xr_spent(c) == 1) { return bits; }
+        prec = _XR_SECOND;
+        if (pass > 3) {
+            top = _XR_TOP;
+            low = _XR_TOP;
+        }
+        if (pass > 1) { prec = _XR_LAST + top + low; }
+        pass = pass + 1;
+    }
+    return 0.0;
+}
+
+# One pass: the value, or 0 with the fault set.
+fn _abacus_pass(ev, c, f, job): f64 {
+    var v = 0;
+    if (job != 0) {
+        v = _abacus_convert_step(ev, c, f, job);
+    } else {
+        store64(ev + 88, 1);
+        v = _abacus_sum(ev, f);
+        store64(ev + 88, 0);
+        if (eval_err(ev) == 0 && eval_pos(ev) < eval_ntoks(ev)) { _abacus_unexpected(ev, f); }
+    }
+    if (eval_err(ev) != 0 || abacus_fault_code(f) != 0) {
+        _abacus_explain(ev, c, f);
+        return 0.0;
+    }
+    if (load64(v + _XN_BALL) == _XR_FAROUT) { abacus_fail(f, ABACUS_ERR_OVERFLOW); return 0.0; }
+    var bits = _xr_to_f64(c, v);
+    if (load64(c + _XC_CODE) != 0) {
+        _abacus_open(c, f);
+        return 0.0;
+    }
+    return _abacus_finite(f, bits);
+}
+
+fn _abacus_finite(f, x: f64): f64 {
+    if (f64_eq(f64_sub(x, x), 0.0) == 1) { return x; }
+    abacus_fail(f, ABACUS_ERR_OVERFLOW);
+    return 0.0;
+}
+
+# The fault for a step that more bits do not settle, or more work than there may be.
+fn _abacus_open(c, f) {
+    if (load64(c + _XC_CODE) == _XR_NOMEM) { return abacus_fail(f, ABACUS_ERR_MEMORY); }
+    if (_xr_spent(c) == 1) { return abacus_fail(f, ABACUS_ERR_TOO_EXPENSIVE); }
+    return abacus_fail(f, ABACUS_ERR_UNDECIDED);
+}
+
+# The fault for an error of abaco's, unless the parser here has set one.
+fn _abacus_explain(ev, c, f) {
+    if (abacus_fault_code(f) != 0) { return 0; }
+    var err = eval_err(ev);
+    var name = eval_err_name(ev);
+    if (err == ABACO_ERR_DIV_ZERO) { return abacus_fail(f, ABACUS_ERR_DIV_ZERO); }
+    if (err == ABACO_ERR_UNKNOWN_FN) {
+        return abacus_fail_about(f, ABACUS_ERR_UNKNOWN_FN, "Unknown function: ", name, "");
+    }
+    if (err == ABACO_ERR_NOMEM) { return abacus_fail(f, ABACUS_ERR_MEMORY); }
+    if (err == ABACO_ERR_UNDECIDED) { return _abacus_open(c, f); }
+    if (err == ABACO_ERR_MATH) {
+        if (name == 0) { return abacus_fail(f, ABACUS_ERR_UNDEFINED); }
+        return abacus_fail_about(f, ABACUS_ERR_NOT_INTEGER, "", name,
+          " needs whole numbers, and none past 9223372036854775807");
+    }
+    return abacus_fail(f, ABACUS_ERR_INVALID);
+}
+
+# While a graph is sampled at a round number: that number as a decimal, which `x` then is
+# exactly. An f64 is 0.3 only nearly, and 1/(x - 0.3) has its pole at 0.3. Else 0.
+var _ABACUS_X_TEXT = 0;
+
+# The decimal at p, a C string that may begin with a "-", exactly.
+fn _abacus_decimal(c, p) {
+    if (load8(p) == 45) { return _xr_neg(c, _xr_decimal(c, p, 1, strlen(p))); }
+    return _xr_decimal(c, p, 0, strlen(p));
+}
+
+# ---- the grammar: one function to a level, each of them 0 once there is an error ----
+
+# Stops the parser with a fault of our own, or for 0 with the error abaco has set. An
+# earlier fault stands.
+fn _abacus_stop(ev, f, code) {
+    if (code != 0 && abacus_fault_code(f) == 0) { abacus_fail(f, code); }
+    if (eval_err(ev) == 0) { eval_set_err(ev, ABACO_ERR_PARSE); }
+    return 0;
+}
+
+# The token at the place reached does not belong there.
+fn _abacus_unexpected(ev, f) {
+    var i = eval_pos(ev);
+    if (i >= eval_ntoks(ev)) { return _abacus_stop(ev, f, ABACUS_ERR_INVALID); }
+    var t = tok_type(eval_toks(ev), i);
+    var buf[40];
+    var text = "?";
+    if (t == TOK_NUMBER) {
+        if (_abacus_run_on(ev, f, tok_at(eval_toks(ev), i)) == 1) { return _abacus_stop(ev, f, ABACUS_ERR_PARSE); }
+        abacus_format_buf(tok_val(eval_toks(ev), i), &buf);
+        text = &buf;
+    }
+    elif (t == TOK_IDENT) { text = tok_val(eval_toks(ev), i); }
+    else { text = _abacus_token_text(t); }
+    abacus_fail_about(f, ABACUS_ERR_PARSE, "Parse error: Unexpected '", text, "'");
+    return _abacus_stop(ev, f, ABACUS_ERR_PARSE);
+}
+
+# 1 with the fault set when the number at byte `at` goes on from another, as in 1.2.3.
+fn _abacus_run_on(ev, f, at) {
+    var text = load64(ev + 72);
+    var start = at;
+    while (start > 0 && (_abacus_is_digit(load8(text + start - 1))
+        || load8(text + start - 1) == 46)) { start = start - 1; }
+    if (start == at) { return 0; }
+    while (_abacus_is_digit(load8(text + at)) || load8(text + at) == 46) { at = at + 1; }
+    _abacus_fail(f, ABACUS_ERR_PARSE, "Parse error: Invalid number: ");
+    _abacus_say_n(f, text + start, at - start);
+    return 1;
+}
+
+fn _abacus_token_text(t) {
+    switch (t) {
+        case TOK_PLUS: return "+";
+        case TOK_MINUS: return "-";
+        case TOK_STAR: return "*";
+        case TOK_SLASH: return "/";
+        case TOK_PERCENT: return "%";
+        case TOK_POWER: return "^";
+        case TOK_LPAREN: return "(";
+        case TOK_RPAREN: return ")";
+        case TOK_COMMA: return ",";
+        case TOK_BANG: return "!";
+        case TOK_OR: return "||";
+        case TOK_AND: return "&&";
+        case TOK_NOT: return "not";
+        case TOK_LT: return "<";
+        case TOK_LE: return "<=";
+        case TOK_GT: return ">";
+        case TOK_GE: return ">=";
+        case TOK_EQ: return "==";
+        case TOK_NE: return "!=";
+        case TOK_BITOR: return "|";
+        case TOK_BITAND: return "&";
+        case TOK_SHL: return "<<";
+        case TOK_SHR: return ">>";
+    }
+    return "?";
+}
+
+fn _abacus_take(ev, t) {
+    if (_tok_here(ev) != t) { return 0; }
+    eval_advance(ev);
+    return 1;
+}
+
+# v, unless it is no number: a pole or a point outside a function's domain has no value,
+# and what is computed with it has none either.
+fn _abacus_real(ev, f, v) {
+    if (v == 0) { return _abacus_stop(ev, f, 0); }
+    if (load64(v + _XN_BALL) == _XR_SPECIAL) { return _abacus_stop(ev, f, ABACUS_ERR_UNDEFINED); }
+    return v;
+}
+
+fn _abacus_two(ev, f, t, a, b, at) { return _abacus_real(ev, f, _ex_binary(ev, t, a, b, at)); }
+
+# One level deeper: 1, or 0 with the fault set.
+fn _abacus_enter(ev, f) {
+    if (eval_depth(ev) >= ABACUS_MAX_DEPTH) {
+        _abacus_fail(f, ABACUS_ERR_PARSE, "Parse error: Expression too deeply nested");
+        return _abacus_stop(ev, f, ABACUS_ERR_PARSE);
+    }
+    eval_set_depth(ev, eval_depth(ev) + 1);
+    return 1;
+}
+fn _abacus_leave(ev, v) {
+    eval_set_depth(ev, eval_depth(ev) - 1);
+    return v;
+}
+fn _abacus_nested_sum(ev, f) {
+    if (_abacus_enter(ev, f) == 0) { return 0; }
+    return _abacus_leave(ev, _abacus_sum(ev, f));
+}
+fn _abacus_nested_signed(ev, f) {
+    if (_abacus_enter(ev, f) == 0) { return 0; }
+    return _abacus_leave(ev, _abacus_signed(ev, f));
+}
+
+fn _abacus_sum(ev, f) {
+    var left = _abacus_product(ev, f);
+    while (left != 0) {
+        var t = _tok_here(ev);
+        if (t != TOK_PLUS && t != TOK_MINUS) { return left; }
+        var at = eval_pos(ev);
+        eval_advance(ev);
+        var right = _abacus_product(ev, f);
+        if (right == 0) { return 0; }
+        left = _abacus_two(ev, f, t, left, right, at);
+    }
+    return 0;
+}
+
+# A percentage was taken together with its number, so a `%` that is met here is a modulo:
+# a - b*floor(a/b), with the sign of b (Knuth, The Art of Computer Programming 1, 1.2.4).
+fn _abacus_product(ev, f) {
+    var left = _abacus_signed(ev, f);
+    while (left != 0) {
+        var t = _tok_here(ev);
+        if (t != TOK_STAR && t != TOK_SLASH && t != TOK_PERCENT) { return left; }
+        var at = eval_pos(ev);
+        eval_advance(ev);
+        var right = _abacus_signed(ev, f);
+        if (right == 0) { return 0; }
+        left = _abacus_two(ev, f, t, left, right, at);
+    }
+    return 0;
+}
+
+fn _abacus_power(ev, f) {
+    var base = _abacus_primary(ev, f);
+    if (base == 0) { return 0; }
+    var at = eval_pos(ev);
+    var t = _tok_here(ev);
+    while (t == TOK_BANG || (t == TOK_PERCENT && _abacus_is_modulo(ev) == 0)) {
+        eval_advance(ev);
+        if (t == TOK_BANG) {
+            base = _abacus_factorial(ev, f, base, at);
+        } else {
+            base = _abacus_real(ev, f, _ex_percent(ev, base, at));
+            if (base != 0 && _abacus_at_of(ev) == 1) {
+                eval_advance(ev);
+                var amount = _abacus_nested_signed(ev, f);
+                if (amount == 0) { return 0; }
+                return _abacus_two(ev, f, TOK_STAR, base, amount, at);
+            }
+        }
+        if (base == 0) { return 0; }
+        at = eval_pos(ev);
+        t = _tok_here(ev);
+    }
+    if (t != TOK_POWER) { return base; }
+    eval_advance(ev);
+    var exponent = _abacus_nested_signed(ev, f);
+    if (exponent == 0) { return 0; }
+    return _abacus_two(ev, f, TOK_POWER, base, exponent, at);
+}
+
+# Whether the `%` at the place reached has a right side.
+fn _abacus_is_modulo(ev) {
+    var i = eval_pos(ev) + 1;
+    if (i >= eval_ntoks(ev)) { return 0; }
+    var t = tok_type(eval_toks(ev), i);
+    if (t == TOK_IDENT) { return _abacus_same_word(tok_val(eval_toks(ev), i), "of") == 0; }
+    return t == TOK_NUMBER || t == TOK_LPAREN;
+}
+
+fn _abacus_at_of(ev) {
+    if (_tok_here(ev) != TOK_IDENT) { return 0; }
+    return _abacus_same_word(tok_val(eval_toks(ev), eval_pos(ev)), "of");
+}
+
+fn _abacus_signed(ev, f) {
+    var negative = 0;
+    var t = _tok_here(ev);
+    while (t == TOK_MINUS || t == TOK_PLUS) {
+        if (t == TOK_MINUS) { negative = 1 - negative; }
+        eval_advance(ev);
+        t = _tok_here(ev);
+    }
+    var v = _abacus_power(ev, f);
+    if (negative == 1) { return _ex_neg(v); }
+    return v;
+}
+
+fn _abacus_primary(ev, f) {
+    var i = eval_pos(ev);
+    var t = _tok_here(ev);
+    if (t == TOK_NUMBER) {
+        eval_advance(ev);
+        return _abacus_real(ev, f, _ex_literal(ev, i));
+    }
+    if (t == TOK_LPAREN) {
+        eval_advance(ev);
+        var v = _abacus_nested_sum(ev, f);
+        if (v == 0) { return 0; }
+        if (_abacus_close(ev, f) == 0) { return 0; }
+        return v;
+    }
+    if (t != TOK_IDENT) { return _abacus_unexpected(ev, f); }
+    var name = tok_val(eval_toks(ev), i);
+    eval_advance(ev);
+    if (_abacus_take(ev, TOK_LPAREN) == 1) { return _abacus_call(ev, f, name, i); }
+    if (_ABACUS_X_TEXT != 0 && load8(name) == 120 && load8(name + 1) == 0) {
+        return _abacus_real(ev, f, _ex_end(ev, _abacus_decimal(load64(ev + 80), _ABACUS_X_TEXT), i, name));
+    }
+    var constant = _abacus_constant(name);
+    if (constant != 0) { return _abacus_real(ev, f, _ex_name(ev, constant, i)); }
+    if (map_has(eval_vars(ev), name) == 0) {
+        abacus_fail_about(f, ABACUS_ERR_UNKNOWN_VAR, "Unknown variable: ", name, "");
+        return _abacus_stop(ev, f, ABACUS_ERR_UNKNOWN_VAR);
+    }
+    return _abacus_real(ev, f, _ex_name(ev, name, i));
+}
+
+fn _abacus_close(ev, f) {
+    if (_abacus_take(ev, TOK_RPAREN) == 1) { return 1; }
+    if (eval_pos(ev) < eval_ntoks(ev)) { return _abacus_unexpected(ev, f); }
+    _abacus_fail(f, ABACUS_ERR_PARSE, "Parse error: Missing closing parenthesis");
+    return _abacus_stop(ev, f, ABACUS_ERR_PARSE);
+}
+
+# A constant's name in small letters, or 0 when `name` is none. Unlike a variable's it
+# matches in any case.
+fn _abacus_constant(name) {
+    if (_abacus_same_word(name, "pi") == 1) { return "pi"; }
+    if (_abacus_same_word(name, "e") == 1) { return "e"; }
+    if (_abacus_same_word(name, "tau") == 1) { return "tau"; }
+    return 0;
+}
+
+# ---- calls ----
+
+# The functions, which are those of abacus 2026.12.26: of one number, of two, and of any
+# count from one.
+var _ABACUS_FN_ONE = "sqrt sin cos tan log log10 ln log2 abs ceil floor round exp asin acos atan sinh cosh tanh "
+    + "asinh acosh atanh trunc fract sign sgn deg rad factorial isprime nextprime prevprime totient fibonacci fib ";
+var _ABACUS_FN_TWO = "min max pow atan2 gcd lcm binomial choose ";
+var _ABACUS_FN_ANY = "mean avg median stddev stdev ";
+
+# Whether `name` is a word of `list`, each of which a blank follows.
+fn _abacus_listed(list, name) {
+    var n = strlen(name);
+    var i = 0;
+    while (load8(list + i) != 0) {
+        var k = 0;
+        while (k < n && load8(list + i + k) == load8(name + k)) { k = k + 1; }
+        if (k == n && load8(list + i + k) == 32) { return 1; }
+        while (load8(list + i) != 32) { i = i + 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _abacus_call(ev, f, name, i) {
+    # The arguments live as long as the numbers of the pass.
+    var keep = load64(load64(ev + 80) + _XC_KEEP);
+    var room = 4;
+    var args = arena_alloc(keep, 8 * room);
+    if (args == 0) { return _abacus_stop(ev, f, ABACUS_ERR_MEMORY); }
+    var n = 0;
+    if (_tok_here(ev) != TOK_RPAREN) {
+        loop {
+            var v = _abacus_nested_sum(ev, f);
+            if (v == 0) { return 0; }
+            if (n == room) {
+                var more = arena_alloc(keep, 16 * room);
+                if (more == 0) { return _abacus_stop(ev, f, ABACUS_ERR_MEMORY); }
+                memcpy(more, args, 8 * room);
+                args = more;
+                room = 2 * room;
+            }
+            store64(args + 8 * n, v);
+            n = n + 1;
+            if (_abacus_take(ev, TOK_COMMA) == 0) { break; }
+        }
+    }
+    if (_abacus_close(ev, f) == 0) { return 0; }
+
+    var want = 0;
+    if (_abacus_listed(_ABACUS_FN_ONE, name) == 1) { want = 1; }
+    if (_abacus_listed(_ABACUS_FN_TWO, name) == 1) { want = 2; }
+    if (want == 0 && _abacus_listed(_ABACUS_FN_ANY, name) == 0) {
+        abacus_fail_about(f, ABACUS_ERR_UNKNOWN_FN, "Unknown function: ", name, "");
+        return _abacus_stop(ev, f, ABACUS_ERR_UNKNOWN_FN);
+    }
+    if ((want > 0 && n != want) || n == 0) { return _abacus_arity(ev, f, name, want, n); }
+    if (want == 0) { return _abacus_real(ev, f, _ex_end(ev, _abacus_sample(ev, name, args, n), i, name)); }
+
+    var a = load64(args);
+    if (streq(name, "factorial") == 1) { return _abacus_factorial(ev, f, a, i); }
+    # What these are past an i64, abaco does not say.
+    if (streq(name, "fib") == 1 || streq(name, "fibonacci") == 1) {
+        return _abacus_real(ev, f, _ex_end(ev, _abacus_fib(ev, a), i, name));
+    }
+    if (streq(name, "binomial") == 1 || streq(name, "choose") == 1) {
+        return _abacus_real(ev, f, _ex_end(ev, _abacus_binomial(ev, a, load64(args + 8)), i, name));
+    }
+    if (streq(name, "lcm") == 1) {
+        return _abacus_real(ev, f, _ex_end(ev, _abacus_lcm(ev, a, load64(args + 8)), i, name));
+    }
+    if (streq(name, "prevprime") == 1 && _abacus_is_least(ev, a) == 1) {
+        return _abacus_stop(ev, f, ABACUS_ERR_UNDEFINED);
+    }
+    return _abacus_real(ev, f, _ex_call(ev, name, args, n, i));
+}
+
+# "Function gcd expects 2 arguments, got 1"
+fn _abacus_arity(ev, f, name, want, n) {
+    var t[24];
+    abacus_fail_about(f, ABACUS_ERR_PARSE, "Parse error: Function ", name, "");
+    if (want == 0) {
+        _abacus_say(f, " requires at least 1 argument");
+    } else {
+        if (want == 1) { _abacus_say(f, " expects 1 argument, got "); }
+        else { _abacus_say(f, " expects 2 arguments, got "); }
+        _abacus_format_int(n, &t);
+        _abacus_say(f, &t);
+    }
+    return _abacus_stop(ev, f, ABACUS_ERR_PARSE);
+}
+
+# The mean, median or standard deviation (of the numbers themselves, not of what they are
+# a sample of) of n numbers. abaco's own calls take 32 of them.
+fn _abacus_sample(ev, name, args, n) {
+    var c = load64(ev + 80);
+    var i = 0;
+    while (i < n) {
+        if (_ex_plain(load64(args + 8 * i)) == 0) { return _ex_refuse(c, _XR_UNDECIDED); }
+        i = i + 1;
+    }
+    # One number is its own mean and median, whatever is known of it.
+    if (n == 1) {
+        if (load8(name) == 115) { return _xr_int(c, 0); }
+        return load64(args);
+    }
+    if (streq(name, "median") == 1) { return _ex_order(c, args, n, (n - 1) / 2, n / 2); }
+    if (load8(name) == 115) { return _ex_spread(c, EVF_STDDEV, args, n); }
+    return _ex_mean(c, args, n);
+}
+
+# 1 for 0, 1 and 2, which no prime is below.
+fn _abacus_is_least(ev, v) {
+    if (_ex_plain(v) == 0) { return 0; }
+    var ok, x = _ex_to_i64(load64(ev + 80), v);
+    return ok == 1 && x >= 0 && x < 3;
+}
+
+# x! = gamma(x + 1): a whole number for a whole x, and undefined for a negative one.
+fn _abacus_factorial(ev, f, x, i) {
+    var c = load64(ev + 80);
+    var v = 0;
+    if (_ex_plain(x) == 0) { v = _ex_refuse(c, _XR_UNDECIDED); }
+    else { v = _ex_gamma(c, _xr_add(c, x, _xr_int(c, 1)), 0); }
+    return _abacus_real(ev, f, _ex_end(ev, v, i, "factorial"));
+}
+
+# C(n, k), exactly while it has few enough bits for that. It is at least 2^k for k <= n/2, so
+# one of too many factors is past every f64: abaco's number that is not followed.
+fn _abacus_binomial(ev, a, b) {
+    var c = load64(ev + 80);
+    if (_ex_plain(a) == 0 || _ex_plain(b) == 0) { return _ex_refuse(c, ABACO_ERR_MATH); }
+    var ok, n = _ex_to_i64(c, a);
+    var k = 0;
+    if (ok == 1) { ok, k = _ex_to_i64(c, b); }
+    if (load64(c + _XC_CODE) != 0) { return 0; }
+    if (ok == 0 || n < 0 || k < 0) { return _ex_refuse(c, ABACO_ERR_MATH); }
+    if (k > n) { return _xr_int(c, 0); }
+    if (k > n - k) { k = n - k; }
+    if (k > _ABACUS_STEPS) { return _xr_other(c, _XR_FAROUT, 1); }
+    var v = _xr_int(c, 1);
+    var i = 0;
+    while (i < k) {
+        v = _xr_div(c, _xr_mul(c, v, _xr_int(c, n - i)), _xr_int(c, i + 1));
+        if (v == 0) { return 0; }
+        i = i + 1;
+    }
+    return v;
+}
+
+# The n-th Fibonacci number, exactly.
+fn _abacus_fib(ev, a) {
+    var c = load64(ev + 80);
+    if (_ex_plain(a) == 0) { return _ex_refuse(c, ABACO_ERR_MATH); }
+    var ok, n = _ex_to_i64(c, a);
+    if (load64(c + _XC_CODE) != 0) { return 0; }
+    if (ok == 0 || n < 0) { return _ex_refuse(c, ABACO_ERR_MATH); }
+    if (n > _ABACUS_STEPS) { return _xr_other(c, _XR_FAROUT, 1); }
+    var x = _xr_int(c, 0);
+    var y = _xr_int(c, 1);
+    while (n > 0) {
+        var z = _xr_add(c, x, y);
+        x = y;
+        y = z;
+        n = n - 1;
+    }
+    return x;
+}
+
+# The least common multiple of two whole numbers, exactly.
+fn _abacus_lcm(ev, a, b) {
+    var c = load64(ev + 80);
+    if (_ex_plain(a) == 0 || _ex_plain(b) == 0) { return _ex_refuse(c, ABACO_ERR_MATH); }
+    var ok, x = _ex_to_i64(c, _xr_abs(c, a));
+    var y = 0;
+    if (ok == 1) { ok, y = _ex_to_i64(c, _xr_abs(c, b)); }
+    if (load64(c + _XC_CODE) != 0) { return 0; }
+    if (ok == 0) { return _ex_refuse(c, ABACO_ERR_MATH); }
+    if (x == 0 || y == 0) { return _xr_int(c, 0); }
+    return _xr_mul(c, _xr_int(c, x / gcd(x, y)), _xr_int(c, y));
+}
+
+# ---- variables ----
+
+# Binds `name`: 1, or 0 with the fault set for a name that an expression would never look
+# up.
+fn abacus_assign(ev, f, name, x: f64) {
+    if (_abacus_constant(name) != 0 || streq(name, "not") == 1) {
+        return abacus_fail_about(f, ABACUS_ERR_RESERVED, "'", name, "' is built in and cannot be assigned");
+    }
+    if (Evaluator_set_variable(ev, name, x) != 0) { return abacus_fail(f, ABACUS_ERR_MEMORY); }
+    return 1;
+}

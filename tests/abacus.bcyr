@@ -1,0 +1,42 @@
+# What runs between a key press and the next frame: the cases of rust-old/benches/abacus.rs.
+include "lib/bench.cyr"
+include "src/lib.cyr"
+
+var B_APP = 0;
+var B_EV = 0;
+var B_F = 0;
+var B_Q = 0;
+
+fn eval_of(text) { abacus_eval(B_EV, B_F, text); return 0; }
+fn parse_of(text) { abacus_parse(B_F, text, B_Q); return 0; }
+fn plot_of(text) { abacus_plot_update(abacus_app_get(B_APP, ABACUS_APP_PLOT), B_EV, B_F, text); return 0; }
+fn convert_of(unused) { abacus_app_convert(B_APP); return 0; }
+
+fn one(name, fp, arg, batch, rounds) {
+    var b = bench_new(name);
+    bench_run_batch1(b, fp, arg, batch, rounds);
+    return bench_report(b);
+}
+
+fn main() {
+    alloc_init();
+    B_APP = abacus_app_new(abacus_config_default(), abacus_history_new(0));
+    B_EV = abacus_app_get(B_APP, ABACUS_APP_ENGINE);
+    B_F = abacus_fault_new();
+    B_Q = abacus_query_new();
+    one("eval/arithmetic", &eval_of, "2 + 3 * 4 - 5 / 6", 200, 40);
+    one("eval/functions", &eval_of, "sqrt(144) + sin(pi / 4) * max(2, 3)", 100, 40);
+    one("eval/percent_of", &eval_of, "15% of 230", 200, 40);
+    one("eval/last_pass", &eval_of, "sin(pi)", 20, 20);
+    one("nl/conversion", &parse_of, "convert 5 miles per hour to km/h", 200, 40);
+    abacus_field_set(abacus_app_get(B_APP, ABACUS_APP_VALUE), "26.2188");
+    store64(B_APP + ABACUS_APP_FROM, abacus_unit_find(B_F, "mile"));
+    store64(B_APP + ABACUS_APP_TO, abacus_unit_find(B_F, "kilometer"));
+    one("app/convert", &convert_of, 0, 200, 40);
+    one("plot/polynomial", &plot_of, "x^2 - 3x + 1", 1, 20);
+    one("plot/sine", &plot_of, "sin(x)", 1, 20);
+    one("plot/tangent", &plot_of, "tan(x)", 1, 20);
+    return 0;
+}
+var r = main();
+sys_exit_group(r);

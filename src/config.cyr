@@ -1,0 +1,91 @@
+# config.cyr — the settings of ~/.abacus/config.json. Abacus never writes that file.
+
+# The smallest window the layout is made for, and the largest.
+const ABACUS_MIN_WIDTH = 520;
+const ABACUS_MIN_HEIGHT = 380;
+const _ABACUS_MAX_WINDOW = 16384;
+const _ABACUS_MAX_HISTORY = 1000;
+
+# { the most entries of the history to keep (0 for none), the first width and height of the
+#   window, whether there is a plotter, the name of the theme }
+struct AbacusConfig { max_history; width; height; plotter; theme; }
+
+fn abacus_config_default() {
+    var c = alloc(sizeof(AbacusConfig));
+    if (c == 0) { return 0; }
+    store64(c, 200);
+    store64(c + 8, 800);
+    store64(c + 16, 560);
+    store64(c + 24, 1);
+    store64(c + 32, "mudra-dark");
+    return c;
+}
+fn abacus_config_max_history(c) { return load64(c); }
+fn abacus_config_width(c) { return load64(c + 8); }
+fn abacus_config_height(c) { return load64(c + 16); }
+fn abacus_config_plotter(c) { return load64(c + 24); }
+fn abacus_config_theme(c) { return load64(c + 32); }
+
+# The settings in `dir`, which may be 0. What is missing or cannot be used has its default
+# value, and the log says so of the latter.
+fn abacus_config_load(dir) {
+    var c = abacus_config_default();
+    if (c == 0 || dir == 0) { return c; }
+    var path = _abacus_join(dir, "config.json");
+    if (path == 0) { return c; }
+    var len = 0;
+    var text = abacus_file_read(default_alloc(), path, &len);
+    if (text == 0) {
+        if (len < 0) { _abacus_warn("using default settings, ", path, len); }
+        return c;
+    }
+    var ps[48];
+    var v = bayan_json_v_parse_ctx(&ps, text, len);
+    if (bayan_json_v_is_obj(v) == false) {
+        _abacus_warn("using default settings, not a JSON object: ", path, 0);
+        return c;
+    }
+    # Each on its own: a slip in the size of the window must not switch the history on.
+    var s = bayan_json_v_obj_get_by_cstr(v, "max_history");
+    if (s != 0) {
+        if (bayan_json_v_is_uint(s)) { store64(c, _ABACUS_MAX_HISTORY); }
+        elif (bayan_json_v_is_int(s) && bayan_json_v_int(s) >= 0) { store64(c,
+              _abacus_clamp(bayan_json_v_int(s), 0, _ABACUS_MAX_HISTORY)); }
+        else { _abacus_ignored("max_history"); }
+    }
+    s = bayan_json_v_obj_get_by_cstr(v, "window_width");
+    if (s != 0) { store64(c + 8, _abacus_window_size(s, "window_width", ABACUS_MIN_WIDTH, load64(c + 8))); }
+    s = bayan_json_v_obj_get_by_cstr(v, "window_height");
+    if (s != 0) { store64(c + 16, _abacus_window_size(s, "window_height", ABACUS_MIN_HEIGHT, load64(c + 16))); }
+    s = bayan_json_v_obj_get_by_cstr(v, "plotter_enabled");
+    if (s != 0) {
+        if (bayan_json_v_is_bool(s)) { store64(c + 24,
+              bayan_json_v_bool(s) != 0); } else { _abacus_ignored("plotter_enabled"); }
+    }
+    s = bayan_json_v_obj_get_by_cstr(v, "theme");
+    if (s != 0) {
+        if (bayan_json_v_is_str(s)) { store64(c + 32,
+              str_cstr(bayan_json_v_str(s))); } else { _abacus_ignored("theme"); }
+    }
+    return c;
+}
+
+fn _abacus_clamp(x, low, high) {
+    if (x < low) { return low; }
+    if (x > high) { return high; }
+    return x;
+}
+
+# A size in whole points, the nearest one that the window may have.
+fn _abacus_window_size(v, name, least, otherwise) {
+    if (bayan_json_v_is_int(v) == false && bayan_json_v_is_float(v) == false && bayan_json_v_is_uint(v) == false) {
+        _abacus_ignored(name);
+        return otherwise;
+    }
+    var x: f64 = bayan_json_v_float(v);
+    if (f64_gt(x, f64_from(least)) == 0) { return least; }
+    if (f64_lt(x, f64_from(_ABACUS_MAX_WINDOW)) == 0) { return _ABACUS_MAX_WINDOW; }
+    return f64_to(f64_round_half_away(x));
+}
+
+fn _abacus_ignored(name) { return _abacus_warn("ignoring a setting of the wrong kind: ", name, 0); }

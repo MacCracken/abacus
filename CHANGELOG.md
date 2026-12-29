@@ -2,6 +2,23 @@
 
 All notable changes to Abacus will be documented in this file.
 
+## [Unreleased]
+
+The port to Cyrius 6.7.24, without its window yet: that is 3.0.0, and `docs/development/roadmap.md` has the way there.
+
+### Changed
+- Every result is the 64-bit float nearest to the exact value of the text, where it was rounded at every step: one error limit for expressions, conversions and graphs (`docs/adr/001-one-error-limit.md`). Values that differ are in `docs/development/port-conflicts.md`
+- `-7 % 3` is 2 and `fract(-2.5)` is 0.5, by the definitions of modulo and fractional part; they were -1 and -0.5
+- `-2^2` is -4 and `-5!` is -120, as in standard notation; they were 4 and an error
+- A graph is given up after an amount of work and not after 250 ms, so it is the same on every machine
+- `x!` has a value for numbers that are not whole
+- dhancha 0.13.1 and the five libraries below it are pinned for the window, as the feature `window`, which is on
+- The Rust version is frozen in `rust-old/`
+
+### Fixed
+- `acosh` near 1 was wrong from the tenth digit
+- Temperatures were rounded to ten decimals, and accepted up to 1e-10 below absolute zero
+
 ## [2026.12.26] - 2026-12-26
 
 Toolchain and dependencies brought up to date, a P(-1) hardening pass, and a new look. The

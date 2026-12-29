@@ -1,0 +1,142 @@
+include "tests/support.cyr"
+
+fn converted(value, from, to, want) {
+    var s = abacus_convert(T_EV, T_F, value, from, to);
+    if (s == 0) { return t_same(abacus_fault_text(T_F), want, value); }
+    return t_same(str_data(s), want, want);
+}
+fn refused(value, from, to, code) {
+    assert_eq(abacus_convert(T_EV, T_F, value, from, to), 0, from);
+    return assert_eq(abacus_fault_code(T_F), code, abacus_fault_text(T_F));
+}
+fn is(text, want) {
+    var u = abacus_unit_find(T_F, text);
+    if (u == 0) { return t_same(abacus_fault_text(T_F), want, text); }
+    return t_same(abacus_unit_symbol(u), want, text);
+}
+fn is_none(text) { return assert_eq(abacus_unit_find(T_F, text), 0, text); }
+
+fn t_every_unit_is_found_by_name_and_symbol() {
+    var counts: i64[18];
+    var i = 0;
+    while (i < ABACUS_CATEGORIES) { counts[i] = 0; i = i + 1; }
+    i = 0;
+    while (i < ABACUS_UNITS) {
+        var u = abacus_unit_at(i);
+        counts[abacus_unit_category(u)] = counts[abacus_unit_category(u)] + 1;
+        var name = abacus_unit_name(u);
+        var words = str_cstr(str_from(name));
+        var k = 0;
+        while (load8(words + k) != 0) { if (load8(words + k) == 95) { store8(words + k, 32); } k = k + 1; }
+        assert_eq(abacus_unit_find(T_F, name), u, name);
+        assert_eq(abacus_unit_find(T_F, str_upper_cstr(name)), u, name);
+        assert_eq(abacus_unit_find(T_F, words), u, words);
+        assert_eq(abacus_unit_find(T_F, abacus_unit_symbol(u)), u, abacus_unit_symbol(u));
+        assert_eq(abacus_unit_find(T_F, abacus_unit_shown(u)), u, abacus_unit_shown(u));
+        i = i + 1;
+    }
+    assert_eq(_ABACUS_UNIT_COUNT, 103, "units");
+    i = 0;
+    while (i < ABACUS_CATEGORIES) { assert_gte(counts[i], 3, abacus_category_name(i)); i = i + 1; }
+    t_same(abacus_category_name(ABACUS_VISCOSITY), "Viscosity", "the last category");
+    return 0;
+}
+
+fn t_symbols_of_other_units_are_refused() {
+    is_none("kb"); is_none("mb"); is_none("gb"); is_none("mhz"); is_none("p"); is_none("Pas"); is_none("MPa·s"); is_none("Kn");
+    is_none("degrees km"); is_none("deg s"); is_none("Mb"); is_none("Gb"); is_none("Kb"); is_none("b"); is_none("mHz");
+    is_none("mB"); is_none("Mm"); is_none("Mg"); is_none("ML"); is_none("ms"); is_none("ns"); is_none("Ms"); is_none("mw");
+    is_none("Mw"); is_none("M"); is_none("G"); is_none("Cal"); is_none("mpa"); is_none("xyz"); is_none("");
+    is("Mb", "Unknown unit: Mb (MB is megabyte)");
+    is("xyz", "Unknown unit: xyz");
+    return 0;
+}
+
+fn t_common_spellings_are_accepted() {
+    is("KM", "km"); is("KB", "kB"); is("KHz", "kHz"); is("KWh", "kWh"); is("KN", "kN"); is("kn", "kn"); is("kns", "kn");
+    is("MM", "mm"); is("MG", "mg"); is("MPH", "mph"); is("M/S", "m/s"); is("kgs", "kg"); is("mls", "mL"); is("degrees C", "C");
+    is("deg", "deg"); is("degrees", "deg"); is("km/hr", "km/h"); is("Pa s", "Pa·s"); is("pounds per cubic foot", "lb/ft3");
+    is("kms", "km"); is("lbs", "lb"); is("LBS", "lb"); is("hrs", "hr"); is("h", "hr"); is("yrs", "yr"); is("mins", "min");
+    is("khz", "kHz"); is("Tonne", "t"); is("METRE", "m"); is("Degrees Celsius", "C"); is("Pounds Per Cubic Foot", "lb/ft3");
+    is("kw", "kW"); is("f", "F"); is("°C", "C"); is("Miles", "mi"); is("feet", "ft"); is("metre", "m"); is("metres", "m");
+    is("tonne", "t"); is("nautical miles", "nmi"); is("kilowatt hours", "kWh"); is("m^2", "m2"); is("ft²", "ft2");
+    is("miles per hour", "mph"); is(" km ", "km");
+    return 0;
+}
+
+fn t_relations_between_units_are_exact() {
+    converted("1", "gal", "qt", "1 gal = 4 qt");
+    converted("1", "cup", "tbsp", "1 cup = 16 tbsp");
+    converted("1", "tbsp", "tsp", "1 tbsp = 3 tsp");
+    converted("1", "st", "lb", "1 st = 14 lb");
+    converted("1", "lb", "oz", "1 lb = 16 oz");
+    converted("1", "atm", "torr", "1 atm = 760 torr");
+    converted("1", "qt", "pt", "1 qt = 2 pt");
+    converted("1", "BTU", "J", "1 BTU = 1055.05585262 J");
+    converted("1", "psi", "Pa", "1 psi = 6894.75729316836 Pa");
+    converted("1", "mmHg", "Pa", "1 mmHg = 133.322387415 Pa");
+    converted("1", "lbf", "N", "1 lbf = 4.4482216152605 N");
+    converted("1", "hp", "W", "1 hp = 745.69987158227 W");
+    converted("1", "mpg", "km/L", "1 mpg = 0.425143707430272 km/L");
+    converted("1", "lb/ft3", "kg/m3", "1 lb/ft3 = 16.0184633739601 kg/m3");
+    converted("1", "fc", "lx", "1 fc = 10.7639104167097 lx");
+    converted("1", "ac", "ft2", "1 ac = 43560 ft2");
+    converted("10", "kn", "km/h", "10 kn = 18.52 km/h");
+    converted("1", "ft", "in", "1 ft = 12 in");
+    converted("1", "GiB", "MiB", "1 GiB = 1024 MiB");
+    converted("5", "MW", "kW", "5 MW = 5000 kW");
+    converted("100", "km/L", "L/100km", "100 km/L = 1 L/100km");
+    converted("5", "L/100km", "km/L", "5 L/100km = 20 km/L");
+    converted("5", "L/100km", "L/100km", "5 L/100km = 5 L/100km");
+    converted("1", "PiB", "B", "1 PiB = 1125899906842624 B");
+    converted("1e308", "km", "mi", "1e308 km = 6.21371192237334e307 mi");
+    converted("0", "mpg", "km/L", "0 mpg = 0 km/L");
+    converted("180", "deg", "grad", "180 deg = 200 grad");
+    converted("180", "deg", "rad", "180 deg = 3.14159265358979 rad");
+    converted("26.2188", "mile", "kilometer", "26.2188 mi = 42.1950684672 km");
+    return 0;
+}
+
+# The last three were rounded to ten decimals through 2026.12.26: -18.3333333333, 273.15
+# and 0.
+fn t_temperatures() {
+    converted("100", "C", "F", "100 °C = 212 °F");
+    converted("-40", "F", "C", "-40 °F = -40 °C");
+    converted("-459.67", "F", "K", "-459.67 °F = 0 K");
+    converted("300", "K", "C", "300 K = 26.85 °C");
+    converted("273.16", "K", "C", "273.16 K = 0.01 °C");
+    converted("3.8e-11", "K", "K", "3.8e-11 K = 3.8e-11 K");
+    converted("-1", "F", "C", "-1 °F = -18.3333333333333 °C");
+    converted("1e-11", "C", "K", "1e-11 °C = 273.15000000001 K");
+    converted("-17.7777777777777", "C", "F", "-17.7777777777777 °C = 1.4e-13 °F");
+    return 0;
+}
+
+fn t_impossible_quantities_are_errors() {
+    refused("-300", "C", "K", ABACUS_ERR_ABSOLUTE_ZERO);
+    refused("-1", "K", "K", ABACUS_ERR_ABSOLUTE_ZERO);
+    refused("-273.1500000000001", "C", "F", ABACUS_ERR_ABSOLUTE_ZERO);
+    refused("-1e-62", "K", "C", ABACUS_ERR_ABSOLUTE_ZERO);
+    refused("-5", "L/100km", "mpg", ABACUS_ERR_NOT_POSITIVE);
+    refused("-5", "mpg", "km/L", ABACUS_ERR_NOT_POSITIVE);
+    refused("0", "mpg", "L/100km", ABACUS_ERR_NOT_POSITIVE);
+    refused("1e-320", "eV", "J", ABACUS_ERR_UNDERFLOW);
+    refused("1e308", "km", "mm", ABACUS_ERR_OVERFLOW);
+    refused("5", "km", "kg", ABACUS_ERR_INCOMPATIBLE);
+    refused("5", "km", "xyz", ABACUS_ERR_UNKNOWN_UNIT);
+    converted("5", "mph", "kg", "Incompatible units: miles per hour and kilogram are different categories");
+    return 0;
+}
+
+fn main() {
+    t_init();
+    t_every_unit_is_found_by_name_and_symbol();
+    t_symbols_of_other_units_are_refused();
+    t_common_spellings_are_accepted();
+    t_relations_between_units_are_exact();
+    t_temperatures();
+    t_impossible_quantities_are_errors();
+    return t_end();
+}
+var r = main();
+sys_exit_group(r);

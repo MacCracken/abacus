@@ -1,0 +1,147 @@
+# storage.cyr — the files under ~/.abacus: bounded reads, private and atomic writes.
+
+# The largest file that is read. A full history is 1000 entries of 4096 bytes, each of
+# which may be a control character and take six bytes in JSON.
+const ABACUS_MAX_FILE = 33554432;
+
+const _ABACUS_NOT_REGULAR = 1000;                 # beside the system's own error numbers
+
+# Writes a warning to the log: a text, a path or name, and an error number or 0.
+fn _abacus_warn(what, path, err) {
+    var t[32];
+    var sb = str_builder_new();
+    if (sb == 0) { return 0; }
+    str_builder_add_cstr(sb, what);
+    if (path != 0) { str_builder_add_cstr(sb, path); }
+    if (err != 0) {
+        str_builder_add_cstr(sb, ": ");
+        str_builder_add_cstr(sb, abacus_file_error(err, &t));
+    }
+    var line = str_builder_build(sb);
+    if (line != 0) { sakshi_warn(str_data(line), str_len(line)); }
+    return 0;
+}
+
+# What went wrong with a file, for a number of file_* or of ours, as a C string. The text
+# may be at `buf`, 32 bytes.
+fn abacus_file_error(err, buf) {
+    if (err < 0) { err = 0 - err; }
+    switch (err) {
+        case _ABACUS_NOT_REGULAR: return "not a regular file";
+        case 1: return "operation not permitted";
+        case 2: return "no such file or directory";
+        case 12: return "out of memory";
+        case 13: return "permission denied";
+        case 17: return "file exists";
+        case 20: return "not a directory";
+        case 21: return "is a directory";
+        case 27: return "file is too large";
+        case 28: return "no space left on device";
+        case 30: return "read-only file system";
+        case 40: return "too many symbolic links";
+    }
+    var n = _abacus_put(buf, 0, "error ");
+    _abacus_format_int(err, buf + n);
+    return buf;
+}
+
+# "<dir>/<name>" as a C string of its own.
+fn _abacus_join(dir, name) {
+    var a = strlen(dir);
+    var b = strlen(name);
+    var p = alloc(a + b + 2);
+    if (p == 0) { return 0; }
+    memcpy(p, dir, a);
+    store8(p + a, 47);
+    memcpy(p + a + 1, name, b + 1);
+    return p;
+}
+
+# ~/.abacus, or 0 without a usable HOME: nothing is kept then, rather than written to
+# whatever the current directory is.
+fn abacus_data_dir() { return abacus_data_dir_in(getenv("HOME")); }
+fn abacus_data_dir_in(home) {
+    if (home == 0 || load8(home) != 47) { return 0; }
+    if (load8(home + 1) == 0) { home = ""; }
+    return _abacus_join(home, ".abacus");
+}
+
+# The contents of `path` in memory of `a`, and their length at `len`: 0 with a length of 0
+# if there is no such file, and with an error number below 0 there if it cannot be read.
+fn abacus_file_read(a, path, len) {
+    # Looked at before opening: opening a FIFO would block.
+    var st[256];
+    var r = xstat(path, &st);
+    if (r < 0) {
+        store64(len, r);
+        if (r == 0 - 2 || (r == 0 - 1 && file_exists(path) == 0)) { store64(len, 0); }
+        return 0;
+    }
+    if ((load32(&st + STAT_MODE) & 0xF000) != 0x8000) { store64(len, 0 - _ABACUS_NOT_REGULAR); return 0; }
+    return file_read_whole_a(a, path, ABACUS_MAX_FILE, len);
+}
+
+# Replaces `path` by a file that only the user can read: 0, or an error number below 0.
+# When abacus is killed or the disk is full, the old contents stay in place. A symlink is
+# written through and not replaced, also one to a file that does not exist yet.
+fn abacus_file_write(path, text, len) {
+    var target[4097];
+    var real[8200];
+    var n = strlen(path);
+    if (n > 4096) { return 0 - 36; }
+    memcpy(&real, path, n + 1);
+    var hops = 0;
+    loop {
+        var k = xreadlink(&real, &target, 4096);
+        if (k <= 0) { break; }
+        if (hops == 40) { return 0 - 40; }
+        hops = hops + 1;
+        var cut = 0;
+        if (load8(&target) != 47) { cut = _abacus_dir_len(&real); }
+        if (cut + k > 4096) { return 0 - 36; }
+        memcpy(&real + cut, &target, k);
+        store8(&real + cut + k, 0);
+    }
+    var cut2 = _abacus_dir_len(&real);
+    if (cut2 > 1) {
+        var dir[4097];
+        memcpy(&dir, &real, cut2 - 1);
+        store8(&dir + cut2 - 1, 0);
+        var made = xmkdir_p(&dir, 448);                                    # 0700
+        if (made < 0) { return made; }
+    }
+
+    var tmp[4140];
+    var t = _abacus_put(&tmp, 0, &real);
+    t = _abacus_put(&tmp, t, ".");
+    t = t + _abacus_format_int(sys_getpid(), &tmp + t);
+    t = _abacus_put(&tmp, t, ".tmp");
+    store8(&tmp + t, 0);
+    xunlink(&tmp);                                    # left behind by an earlier process of that number
+    var fd = file_open(&tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 384);        # 0600
+    if (fd < 0) { return fd; }
+    var r = 0;
+    var done = 0;
+    while (done < len && r >= 0) {
+        r = file_write(fd, text + done, len - done);
+        if (r == 0) { r = 0 - 28; }
+        if (r > 0) { done = done + r; }
+    }
+    if (r >= 0) { xfsync(fd); }
+    var closed = file_close(fd);
+    if (r >= 0) { r = closed; }
+    if (r >= 0) { r = file_rename(&tmp, &real); }
+    if (r < 0) { xunlink(&tmp); return r; }
+    return 0;
+}
+
+# The length of a path's directory with its last "/", or 0.
+fn _abacus_dir_len(p) {
+    var cut = 0;
+    var i = 0;
+    while (load8(p + i) != 0) {
+        if (load8(p + i) == 47) { cut = i + 1; }
+        i = i + 1;
+    }
+    return cut;
+}

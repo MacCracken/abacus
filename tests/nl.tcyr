@@ -1,0 +1,83 @@
+include "tests/support.cyr"
+
+fn asks(text, want) {
+    if (abacus_parse(T_F, text, T_Q) == 0) { return t_same(abacus_fault_text(T_F), want, text); }
+    var sb = str_builder_new();
+    var kind = abacus_query_kind(T_Q);
+    if (kind == ABACUS_CALCULATION) { str_builder_add_cstr(sb, "calculate "); str_builder_add_cstr(sb, abacus_query_expr(T_Q)); }
+    if (kind == ABACUS_ASSIGNMENT) {
+        str_builder_add_cstr(sb, "assign ");
+        str_builder_add_cstr(sb, abacus_query_name(T_Q));
+        str_builder_add_cstr(sb, " | ");
+        str_builder_add_cstr(sb, abacus_query_expr(T_Q));
+    }
+    if (kind == ABACUS_CONVERSION || kind == ABACUS_CURRENCY) {
+        if (kind == ABACUS_CURRENCY) { str_builder_add_cstr(sb, "currency "); } else { str_builder_add_cstr(sb, "convert "); }
+        str_builder_add_cstr(sb, abacus_query_number(T_Q));
+        str_builder_add_cstr(sb, " | ");
+        str_builder_add_cstr(sb, abacus_query_from(T_Q));
+        str_builder_add_cstr(sb, " | ");
+        str_builder_add_cstr(sb, abacus_query_to(T_Q));
+    }
+    return t_same(str_data(str_builder_build(sb)), want, text);
+}
+
+fn main() {
+    t_init();
+    # Verbs and punctuation are dropped.
+    asks("what is 2 + 3?", "calculate 2 + 3");
+    asks("Calculate  10 * 5", "calculate 10 * 5");
+    asks("what  is 2 + 3 =", "calculate 2 + 3");
+    asks("What's X + 1", "calculate X + 1");
+    asks("evaluate", "calculate evaluate");
+    asks("how much is 2", "calculate 2");
+    asks("3 \xE2\x88\x92 2", "calculate 3 - 2");
+    asks("what\xE2\x80\x99s 20% of 50", "calculate 20% of 50");
+    asks("5\xC2\xA0+\xE2\x80\x89 3", "calculate 5 + 3");
+    # Units keep their case.
+    asks("convert 5 MW to mW", "convert 5 | MW | mW");
+    asks("What is 5 km In Miles?", "convert 5 | km | Miles");
+    asks("60 miles per hour to km/h", "convert 60 | miles per hour | km/h");
+    asks("5 in to cm", "convert 5 | in | cm");
+    asks("5 in in cm", "convert 5 | in | cm");
+    asks("-40 C in F", "convert -40 | C | F");
+    asks("5 km to m extra", "convert 5 | km | m extra");
+    # The number and its unit may touch.
+    asks("5km to miles", "convert 5 | km | miles");
+    asks("convert -40°C to °F", "convert -40 | °C | °F");
+    asks("2.5e3m to km", "convert 2.5e3 | m | km");
+    asks("1,000 m to km", "convert 1000 | m | km");
+    asks("1/2 cup to ml", "calculate 1/2 cup to ml");
+    asks("5 to km", "calculate 5 to km");
+    # Currencies
+    asks("convert 100 usd to Eur", "currency 100 | USD | EUR");
+    asks("100 usd to km", "convert 100 | usd | km");
+    # A number out of range is not split.
+    asks("1e999 km to m", "Invalid number");
+    asks("convert 1e-400 km to m", "Invalid number");
+    asks("1e400 C to F", "Invalid number");
+    asks("+inf km to m", "Invalid number");
+    asks("1e999 + 1", "calculate 1e999 + 1");
+    # A failed conversion shows the form.
+    asks("convert 5 km", "Write a conversion as: convert 5 km to miles");
+    asks("convert km to miles", "Write a conversion as: convert 5 km to miles");
+    asks("convert 2 + 3", "Write a conversion as: convert 5 km to miles");
+    # Assignments
+    asks("Rate_1 = 2 * 3", "assign Rate_1 | 2 * 3");
+    asks("x=5", "assign x | 5");
+    asks("x == 5", "assign x | = 5");
+    asks("2x = 3", "calculate 2x = 3");
+    # Odd texts
+    asks("", "calculate ");
+    asks("?", "calculate ");
+    asks("é% of ü", "calculate é% of ü");
+    asks("what is ", "calculate what is");
+    asks("\xC4\xB0% of 5", "calculate \xC4\xB0% of 5");
+    asks("convert", "calculate convert");
+    asks("5\xFF to\xE2 km", "calculate 5\xFF to\xE2 km");
+    asks(t_repeat("1", 4097, ""), "Expression too long (the limit is 4096 bytes)");
+    asks(t_repeat(" ", 4000, "5"), "calculate 5");
+    return t_end();
+}
+var r = main();
+sys_exit_group(r);

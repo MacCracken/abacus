@@ -1,0 +1,554 @@
+# plot.cyr — the function plotter: sampling of f(x), and what of the plot is no drawing.
+#
+# A graph is a list of points in runs to join. A run ends where f(x) is undefined and at a
+# pole or a jump. Each y is the f64 nearest to f(x): for the round number that x stands for,
+# where x is on the grid that sampling begins with, and for the f64 x elsewhere.
+#
+# Sampling is given up after a fixed amount of work, counted as abaco counts it, and not
+# after a time: the same text over the same range has the same graph on every machine.
+
+# The range of x that a new expression is shown for.
+var ABACUS_HOME_LOW = -10.0;
+var ABACUS_HOME_HIGH = 10.0;
+
+enum AbacusPlotLimits {
+    # Intervals of the grid that sampling starts from, at least.
+    _ABP_INTERVALS = 400;
+    # How often an interval is halved where f is not straight.
+    _ABP_LEVELS = 8;
+    # Values of f computed for one graph, about.
+    _ABP_SAMPLES = 8000;
+    # The work one graph may take, in abaco's units: products of two limbs.
+    _ABP_WORK = 400000000;
+}
+
+# Values past this are left out: the height of the plot has to be a number too, and that
+# of the pixels in it.
+var _ABACUS_Y_LIMIT = 0x7E37E43C8800759C;          # 1e300
+
+# A sample: { x, y, whether f has a value there }
+enum AbacusSampleLayout { _ABS_X = 0; _ABS_Y = 8; _ABS_IS = 16; _ABS_SIZE = 24; }
+# What lies between two samples: whether it is worth halving, how often that was done, and
+# the rise over its ancestors, three levels up first.
+enum AbacusIntervalLayout { _ABI_OPEN = 0; _ABI_LEVEL = 8; _ABI_RISES = 16; _ABI_SIZE = 40; }
+
+# A plot. The points of the graph are pairs of f64s; a run is the index of its first
+# point, and ends where the next one begins.
+enum AbacusPlotLayout {
+    _ABP_SAMPLE = 0;              # samples, and room for the next level of them
+    _ABP_NEXT = 8;
+    _ABP_BETWEEN = 16;            # intervals, and room for the next level of them
+    _ABP_BETWEEN_NEXT = 24;
+    _ABP_SCRATCH = 32;            # f64s to sort, and room to sort them in
+    _ABP_POINTS = 40;
+    _ABP_COUNT = 48;
+    _ABP_RUNS = 56;
+    _ABP_RUN_COUNT = 64;
+    _ABP_LOW = 72;                # the range of x that the graph covers
+    _ABP_HIGH = 80;
+    _ABP_Y_LOW = 88;              # the range of y to begin with and to return to
+    _ABP_Y_HIGH = 96;
+    _ABP_SHOWN = 104;             # whether there is something to show
+    _ABP_ERROR = 112;             # the first thing that went wrong while sampling
+    _ABP_FAULT = 120;             # a fault for that
+    ABACUS_PLOT_SIZE = 128;
+}
+const _ABP_ROOM = 8200;
+
+# A plot with nothing in it, or 0 when the allocator refuses it.
+fn abacus_plot_new() {
+    var p = alloc(ABACUS_PLOT_SIZE);
+    if (p == 0) { return 0; }
+    var i = 0;
+    while (i < ABACUS_PLOT_SIZE) { store64(p + i, 0); i = i + 8; }
+    store64(p + _ABP_SAMPLE, alloc(_ABP_ROOM * _ABS_SIZE));
+    store64(p + _ABP_NEXT, alloc(_ABP_ROOM * _ABS_SIZE));
+    store64(p + _ABP_BETWEEN, alloc(_ABP_ROOM * _ABI_SIZE));
+    store64(p + _ABP_BETWEEN_NEXT, alloc(_ABP_ROOM * _ABI_SIZE));
+    store64(p + _ABP_SCRATCH, alloc(_ABP_ROOM * 16));
+    store64(p + _ABP_POINTS, alloc(_ABP_ROOM * 16));
+    store64(p + _ABP_RUNS, alloc(_ABP_ROOM * 8));
+    store64(p + _ABP_FAULT, abacus_fault_new());
+    if (load64(p + _ABP_SAMPLE) == 0 || load64(p + _ABP_NEXT) == 0 || load64(p + _ABP_BETWEEN) == 0) { return 0; }
+    if (load64(p + _ABP_BETWEEN_NEXT) == 0 || load64(p + _ABP_SCRATCH) == 0 || load64(p + _ABP_POINTS) == 0) {
+        return 0;
+    }
+    if (load64(p + _ABP_RUNS) == 0 || load64(p + _ABP_FAULT) == 0) { return 0; }
+    return p;
+}
+
+fn abacus_plot_is_shown(p) { return load64(p + _ABP_SHOWN); }
+fn abacus_plot_low(p): f64 { return load64(p + _ABP_LOW); }
+fn abacus_plot_high(p): f64 { return load64(p + _ABP_HIGH); }
+fn abacus_plot_y_low(p): f64 { return load64(p + _ABP_Y_LOW); }
+fn abacus_plot_y_high(p): f64 { return load64(p + _ABP_Y_HIGH); }
+fn abacus_plot_points(p) { return load64(p + _ABP_COUNT); }
+fn abacus_plot_x(p, i): f64 { return load64(load64(p + _ABP_POINTS) + 16 * i); }
+fn abacus_plot_y(p, i): f64 { return load64(load64(p + _ABP_POINTS) + 16 * i + 8); }
+fn abacus_plot_runs(p) { return load64(p + _ABP_RUN_COUNT); }
+fn abacus_plot_run(p, i) {
+    if (i >= load64(p + _ABP_RUN_COUNT)) { return load64(p + _ABP_COUNT); }
+    return load64(load64(p + _ABP_RUNS) + 8 * i);
+}
+
+fn _abacus_plot_empty(p) {
+    store64(p + _ABP_COUNT, 0);
+    store64(p + _ABP_RUN_COUNT, 0);
+    return 0;
+}
+
+# Samples `text` from the start, after it or a variable has changed. A blank text is no
+# error and shows nothing.
+fn abacus_plot_update(p, ev, f, text) {
+    abacus_fault_clear(f);
+    _abacus_plot_empty(p);
+    store64(p + _ABP_SHOWN, 0);
+    var n = strlen(text);
+    while (n > 0 && _abacus_blank(text, n) > 0) { var b = _abacus_blank(text, n); text = text + b; n = n - b; }
+    if (n == 0) { return 0; }
+    if (abacus_plot_sample(p, ev, f, text, ABACUS_HOME_LOW, ABACUS_HOME_HIGH) == 0) { return 0; }
+    _abacus_plot_y_range(p);
+    store64(p + _ABP_SHOWN, 1);
+    return 1;
+}
+
+# Samples the range of x that has come into view. One that would take too long leaves the
+# graph as it is.
+fn abacus_plot_show(p, ev, f, text, low: f64, high: f64) {
+    if (abacus_plot_sample(p, ev, f, text, low, high) == 1) { return 1; }
+    store64(p + _ABP_LOW, low);
+    store64(p + _ABP_HIGH, high);
+    if (abacus_fault_code(f) != ABACUS_ERR_TOO_EXPENSIVE) { _abacus_plot_empty(p); }
+    return 0;
+}
+
+# Whether that range can be told into the points of a grid.
+fn abacus_plot_can_show(low: f64, high: f64) {
+    var size = f64_max(f64_abs(low), f64_abs(high));
+    return f64_gt(f64_sub(high, low), f64_mul(size, 0.000000001)) == 1 && f64_lt(size, _ABACUS_Y_LIMIT) == 1;
+}
+
+# i * 10^power as a decimal at buf, 48 bytes.
+fn _abacus_round_text(i, power, buf) {
+    var n = _abacus_format_int(i, buf);
+    store8(buf + n, 101);
+    return _abacus_format_int(power, buf + n + 1);
+}
+
+# The f64 nearest to i * 10^power.
+fn _abacus_round_number(i, power): f64 {
+    var t[48];
+    _abacus_round_text(i, power, &t);
+    return f64_parse(&t);
+}
+
+# The power of ten of x's first digit, once x is rounded to nine of them.
+fn _abacus_power_of(x: f64) {
+    var t[24];
+    var n = fmt_float_exp_buf(f64_abs(x), &t, 8);
+    store8(&t + n, 0);
+    var i = 0;
+    while (load8(&t + i) != 101) { i = i + 1; }
+    i = i + 1;
+    var down = load8(&t + i) == 45;
+    if (down) { i = i + 1; }
+    var e = 0;
+    while (i < n) { e = e * 10 + load8(&t + i) - 48; i = i + 1; }
+    if (down) { return 0 - e; }
+    return e;
+}
+
+# The least round number that is `least` or more: (digit, power), the digit 1, 2, 5 or 10.
+fn _abacus_round_step(least: f64): (i64, i64) {
+    var power = _abacus_power_of(least);
+    var bound = f64_mul(least, 0.999999999);
+    if (f64_ge(_abacus_round_number(1, power), bound) == 1) { return (1, power); }
+    if (f64_ge(_abacus_round_number(2, power), bound) == 1) { return (2, power); }
+    if (f64_ge(_abacus_round_number(5, power), bound) == 1) { return (5, power); }
+    return (10, power);
+}
+
+# Samples `text` over a range of x into p: 1, or 0 with the fault set and p's points as they
+# were. Variables other than x have the value they have in the calculator.
+#
+# Starts from an even grid and halves the intervals in which f is not straight, all of one
+# level before any of the next, so that running out of samples costs detail everywhere and
+# not the right half of the graph.
+fn abacus_plot_sample(p, ev, f, text, low: f64, high: f64) {
+    if (abacus_prepare(ev, f, text) == 0) { return 0; }
+    if (abacus_plot_can_show(low, high) == 0) { return abacus_fail(f, ABACUS_ERR_OVERFLOW); }
+    var c = _eval_real(ev);
+    if (c == 0) { return abacus_fail(f, ABACUS_ERR_MEMORY); }
+    # The graph has one account of work for all its samples.
+    _xr_begin(c);
+    store64(c + _XC_WORK, _XR_WORK - _ABP_WORK);
+    var had = map_has(eval_vars(ev), "x");
+    var before = 0;
+    if (had == 1) { before = map_get(eval_vars(ev), "x"); }
+    store64(p + _ABP_ERROR, ABACUS_OK);
+    var ok = _abacus_plot_fill(p, ev, c, f, low, high);
+    if (had == 1) { Evaluator_set_variable(ev, "x", before); } else { map_delete(eval_vars(ev), "x"); }
+    if (ok == 0) { return 0; }
+    store64(p + _ABP_LOW, low);
+    store64(p + _ABP_HIGH, high);
+    return 1;
+}
+
+# Puts f(x) into the sample s. Returns 0 when the work is spent, and s is then no sample.
+fn _abacus_plot_at(p, ev, c, s, x: f64) {
+    var f = load64(p + _ABP_FAULT);
+    store64(s + _ABS_X, x);
+    store64(s + _ABS_Y, 0);
+    store64(s + _ABS_IS, 0);
+    if (Evaluator_set_variable(ev, "x", x) != 0) { return 0; }
+    # Reading the tokens is work too, and all there is for a sum of literals.
+    _xr_charge(c, 200 * eval_ntoks(ev));
+    store64(c + _XC_CODE, 0);
+    var y = _abacus_run(ev, c, f, 0);
+    if (_xr_spent(c) == 1) { return 0; }
+    var code = abacus_fault_code(f);
+    if (code == ABACUS_OK && f64_gt(f64_abs(y), _ABACUS_Y_LIMIT) == 1) {
+        abacus_fail(f, ABACUS_ERR_OVERFLOW); code = ABACUS_ERR_OVERFLOW;
+    }
+    if (code != ABACUS_OK) {
+        if (load64(p + _ABP_ERROR) == ABACUS_OK) { store64(p + _ABP_ERROR, code); }
+        return 1;
+    }
+    store64(s + _ABS_Y, y);
+    store64(s + _ABS_IS, 1);
+    return 1;
+}
+
+fn _abacus_plot_fill(p, ev, c, f, low: f64, high: f64) {
+    var digit, power = _abacus_round_step(f64_div(f64_sub(high, low), f64_from(_ABP_INTERVALS)));
+    var step = _abacus_round_number(digit, power);
+    var first = f64_to(f64_floor(f64_div(low, step)));
+    var last = f64_to(f64_ceil(f64_div(high, step)));
+    var samples = load64(p + _ABP_SAMPLE);
+    var text[48];
+    var n = 0;
+    while (first + n <= last && n < _ABP_ROOM) {
+        # Whole numbers are among them, so that a function with a jump there is seen.
+        var x = _abacus_round_number((first + n) * digit, power);
+        _abacus_round_text((first + n) * digit, power, &text);
+        _ABACUS_X_TEXT = &text;
+        var is_sample = _abacus_plot_at(p, ev, c, samples + n * _ABS_SIZE, x);
+        _ABACUS_X_TEXT = 0;
+        if (is_sample == 0) { return abacus_fail(f, ABACUS_ERR_TOO_EXPENSIVE); }
+        n = n + 1;
+    }
+    var between = load64(p + _ABP_BETWEEN);
+    var i = 0;
+    while (i + 1 < n) {
+        var a = samples + i * _ABS_SIZE;
+        _abacus_interval(between + i * _ABI_SIZE, load64(a + _ABS_IS) | load64(a + _ABS_SIZE + _ABS_IS), 0,
+          0x7FF0000000000000, 0x7FF0000000000000, 0x7FF0000000000000);
+        i = i + 1;
+    }
+
+    var level = 0;
+    while (level < _ABP_LEVELS) {
+        var open = 0;
+        i = 0;
+        while (i + 1 < n) { open = open + load64(between + i * _ABI_SIZE + _ABI_OPEN); i = i + 1; }
+        if (open == 0 || n + open > _ABP_SAMPLES) { break; }
+        n = _abacus_plot_halve(p, ev, c, n, level);
+        samples = load64(p + _ABP_SAMPLE);
+        between = load64(p + _ABP_BETWEEN);
+        level = level + 1;
+    }
+
+    var points = load64(p + _ABP_POINTS);
+    var runs = load64(p + _ABP_RUNS);
+    var count = 0;
+    var run_count = 0;
+    i = 0;
+    while (i < n) {
+        var s = samples + i * _ABS_SIZE;
+        if (load64(s + _ABS_IS) == 1) {
+            var is_joined = 0;
+            if (i > 0) {
+                is_joined = load64(s - _ABS_SIZE + _ABS_IS);
+                if (is_joined == 1 && _abacus_may_break(between + (i - 1) * _ABI_SIZE, s - _ABS_SIZE, s) == 1) {
+                    is_joined = 1 - _abacus_is_break(p, ev, c, s - _ABS_SIZE, s);
+                }
+            }
+            if (is_joined == 0) { store64(runs + 8 * run_count, count); run_count = run_count + 1; }
+            store64(points + 16 * count, load64(s + _ABS_X));
+            store64(points + 16 * count + 8, load64(s + _ABS_Y));
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    if (count == 0 && load64(p + _ABP_ERROR) != ABACUS_OK) {
+        # The message of the first sample without a value
+        store64(c + _XC_CODE, 0);
+        _abacus_plot_why(p, ev, c, f, samples);
+        return 0;
+    }
+    store64(p + _ABP_COUNT, count);
+    store64(p + _ABP_RUN_COUNT, run_count);
+    return 1;
+}
+
+fn _abacus_plot_why(p, ev, c, f, s) {
+    Evaluator_set_variable(ev, "x", load64(s + _ABS_X));
+    _abacus_run(ev, c, f, 0);
+    if (abacus_fault_code(f) == ABACUS_OK) { abacus_fail(f, load64(p + _ABP_ERROR)); }
+    return 0;
+}
+
+fn _abacus_interval(v, open, level, r0, r1, r2) {
+    store64(v + _ABI_OPEN, open);
+    store64(v + _ABI_LEVEL, level);
+    store64(v + _ABI_RISES, r0);
+    store64(v + _ABI_RISES + 8, r1);
+    store64(v + _ABI_RISES + 16, r2);
+    return 0;
+}
+
+# Halves every open interval between the n samples, once the work allows it. Returns how
+# many samples there are then.
+fn _abacus_plot_halve(p, ev, c, n, level) {
+    var samples = load64(p + _ABP_SAMPLE);
+    var between = load64(p + _ABP_BETWEEN);
+    var next = load64(p + _ABP_NEXT);
+    var next_between = load64(p + _ABP_BETWEEN_NEXT);
+    var tolerance = f64_div(_abacus_plot_height(p, n), 500.0);
+    # Off the middle at first: a wave may be zero at every half of the grid.
+    var at = 0.5;
+    if (level == 0) { at = 0.382; }
+    var m = 0;
+    var i = 0;
+    while (i + 1 < n) {
+        var a = samples + i * _ABS_SIZE;
+        var b = a + _ABS_SIZE;
+        var v = between + i * _ABI_SIZE;
+        memcpy(next + m * _ABS_SIZE, a, _ABS_SIZE);
+        var middle = next + (m + 1) * _ABS_SIZE;
+        var ax: f64 = load64(a + _ABS_X);
+        var bx: f64 = load64(b + _ABS_X);
+        var halved = 0;
+        if (load64(v + _ABI_OPEN) == 1 && _xr_spent(c) == 0) {
+            halved = _abacus_plot_at(p, ev, c, middle, f64_add(ax, f64_mul(f64_sub(bx, ax), at)));
+        }
+        if (halved == 0) {
+            memcpy(next_between + m * _ABI_SIZE, v, _ABI_SIZE);
+            m = m + 1;
+        } else {
+            var known = load64(a + _ABS_IS) + load64(middle + _ABS_IS) + load64(b + _ABS_IS);
+            var is_open = known > 0;
+            if (known == 3) {
+                var ay: f64 = load64(a + _ABS_Y);
+                var by: f64 = load64(b + _ABS_Y);
+                var straight = f64_add(ay, f64_mul(f64_sub(by, ay), at));
+                is_open = f64_gt(f64_abs(f64_sub(load64(middle + _ABS_Y), straight)), tolerance);
+            }
+            var rise = _abacus_rise(a, b);
+            var r1 = load64(v + _ABI_RISES + 8);
+            var r2 = load64(v + _ABI_RISES + 16);
+            _abacus_interval(next_between + m * _ABI_SIZE,
+              is_open & (load64(a + _ABS_IS) | load64(middle + _ABS_IS)), level + 1, r1, r2, rise);
+            _abacus_interval(next_between + (m + 1) * _ABI_SIZE,
+              is_open & (load64(middle + _ABS_IS) | load64(b + _ABS_IS)), level + 1, r1, r2, rise);
+            m = m + 2;
+        }
+        i = i + 1;
+    }
+    memcpy(next + m * _ABS_SIZE, samples + (n - 1) * _ABS_SIZE, _ABS_SIZE);
+    store64(p + _ABP_SAMPLE, next);
+    store64(p + _ABP_NEXT, samples);
+    store64(p + _ABP_BETWEEN, next_between);
+    store64(p + _ABP_BETWEEN_NEXT, between);
+    return m + 1;
+}
+
+fn _abacus_rise(a, b): f64 {
+    if (load64(a + _ABS_IS) == 0 || load64(b + _ABS_IS) == 0) { return 0x7FF0000000000000; }
+    return f64_abs(f64_sub(load64(b + _ABS_Y), load64(a + _ABS_Y)));
+}
+
+# Whether there is reason to look for a break in an interval: halved three times, the rise
+# of a smooth function is about an eighth.
+fn _abacus_may_break(v, a, b) {
+    if (load64(v + _ABI_OPEN) == 0 || load64(v + _ABI_LEVEL) <= 3) { return 0; }
+    var size = f64_max(f64_abs(load64(a + _ABS_Y)), f64_abs(load64(b + _ABS_Y)));
+    var rise = _abacus_rise(a, b);
+    if (f64_gt(rise, f64_div(load64(v + _ABI_RISES), 2.0)) == 0) { return 0; }
+    # Not the steps of the numbers themselves, as in 1e16 + x: 16 * 2^-52 of the size
+    return f64_gt(rise, f64_mul(size, 0x3CF0000000000000));
+}
+
+# Whether f breaks between two samples. Closing in on where it rises the most, the rise of
+# a continuous function goes to zero, that of a jump stays and that of a pole grows.
+fn _abacus_is_break(p, ev, c, first, last) {
+    var a[24];
+    var b[24];
+    var middle[24];
+    memcpy(&a, first, _ABS_SIZE);
+    memcpy(&b, last, _ABS_SIZE);
+    var largest = _abacus_rise(&a, &b);
+    var i = 0;
+    while (i < 10) {
+        if (_xr_spent(c) == 1) { return 0; }
+        var x = f64_add(f64_div(load64(&a + _ABS_X), 2.0), f64_div(load64(&b + _ABS_X), 2.0));
+        if (_abacus_plot_at(p, ev, c, &middle, x) == 0) { return 0; }
+        if (load64(&middle + _ABS_IS) == 0) { return 1; }
+        if (f64_gt(_abacus_rise(&a, &middle), _abacus_rise(&middle, &b)) == 1) { memcpy(&b, &middle, _ABS_SIZE); }
+        else { memcpy(&a, &middle, _ABS_SIZE); }
+        largest = f64_max(largest, _abacus_rise(&a, &b));
+        i = i + 1;
+    }
+    return f64_gt(_abacus_rise(&a, &b), f64_div(largest, 2.0));
+}
+
+# How high the samples reach, without the few that are far out.
+fn _abacus_plot_height(p, n): f64 {
+    var values = load64(p + _ABP_SCRATCH);
+    var samples = load64(p + _ABP_SAMPLE);
+    var count = 0;
+    var i = 0;
+    while (i < n) {
+        var s = samples + i * _ABS_SIZE;
+        if (load64(s + _ABS_IS) == 1) { store64(values + 8 * count, load64(s + _ABS_Y)); count = count + 1; }
+        i = i + 1;
+    }
+    if (count == 0) { return 0.0; }
+    f64_sort_stable(values, count, values + 8 * _ABP_ROOM);
+    return f64_sub(load64(values + 8 * _abacus_high_place(count)), load64(values + 8 * _abacus_low_place(count)));
+}
+
+# The places of the 3rd and the 97th percentile among n numbers in order.
+fn _abacus_low_place(n) { return n * 3 / 100; }
+fn _abacus_high_place(n) { return n - 1 - n * 3 / 100; }
+
+# The range of y to show: all of the graph, or the part around its middle if it has poles,
+# next to which the rest would be a flat line.
+fn _abacus_plot_y_range(p) {
+    var n = load64(p + _ABP_COUNT);
+    var low = 0x7FEFFFFFFFFFFFFF;
+    var high = 0xFFEFFFFFFFFFFFFF;
+    var grid_low = low;
+    var grid_high = high;
+    var i = 0;
+    while (i < n) {
+        var y = abacus_plot_y(p, i);
+        low = f64_min(low, y);
+        high = f64_max(high, y);
+        # A pole with both sides going up does not cut the graph. But it goes up further
+        # with every sample, where the top of a smooth function is on the first grid, almost.
+        var t = f64_mul(abacus_plot_x(p, i), 20.0);
+        if (f64_eq(f64_div(f64_round_half_away(t), 20.0), abacus_plot_x(p, i)) == 1) {
+            grid_low = f64_min(grid_low, y);
+            grid_high = f64_max(grid_high, y);
+        }
+        i = i + 1;
+    }
+    var has_pole = load64(p + _ABP_RUN_COUNT) > 1;
+    if (f64_gt(f64_sub(high, low), f64_mul(f64_sub(grid_high, grid_low), 4.0)) == 1) { has_pole = 1; }
+    if (has_pole && n > 0) {
+        var ends: i64[2];
+        _abacus_plot_middle(p, n, &ends);
+        var spare = f64_div(f64_sub(ends[1], ends[0]), 2.0);
+        if (f64_lt(f64_mul(f64_sub(ends[1], ends[0]), 4.0), f64_sub(high, low)) == 1) {
+            low = f64_max(low, f64_sub(ends[0], spare));
+            high = f64_min(high, f64_add(ends[1], spare));
+        }
+    }
+    if (n == 0) { low = 0.0; high = 0.0; }
+
+    # Neighbouring numbers near 6e23 are 7e7 apart: without a height of that order there is
+    # no axis to draw.
+    var size = f64_max(f64_abs(low), f64_abs(high));
+    var margin = f64_mul(f64_sub(high, low), 0.05);
+    if (f64_le(f64_sub(high, low), f64_mul(size, 0x3CD0000000000000)) == 1) {        # 4 * 2^-52
+        margin = f64_mul(size, 0.001);
+        if (f64_eq(size, 0.0) == 1) { margin = 1.0; }
+    }
+    store64(p + _ABP_Y_LOW, f64_sub(low, margin));
+    store64(p + _ABP_Y_HIGH, f64_add(high, margin));
+    return 0;
+}
+
+# The 3rd percentile of the least y of each of 400 equal parts of x, and the 97th of the
+# largest: by parts, because there are more samples at a pole.
+fn _abacus_plot_middle(p, n, ends) {
+    var lows = load64(p + _ABP_SCRATCH);
+    var highs = lows + 8 * 401;
+    var room = highs + 8 * 401;
+    var i = 0;
+    while (i <= 400) {
+        store64(lows + 8 * i, 0x7FF0000000000000);
+        store64(highs + 8 * i, 0xFFF0000000000000);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < n) {
+        var part = f64_to(f64_mul(f64_sub(abacus_plot_x(p, i), ABACUS_HOME_LOW), 20.0));
+        if (part < 0) { part = 0; }
+        if (part > 400) { part = 400; }
+        store64(lows + 8 * part, f64_min(load64(lows + 8 * part), abacus_plot_y(p, i)));
+        store64(highs + 8 * part, f64_max(load64(highs + 8 * part), abacus_plot_y(p, i)));
+        i = i + 1;
+    }
+    var m = 0;
+    i = 0;
+    while (i <= 400) {
+        if (load64(lows + 8 * i) != 0x7FF0000000000000) {
+            store64(lows + 8 * m, load64(lows + 8 * i));
+            store64(highs + 8 * m, load64(highs + 8 * i));
+            m = m + 1;
+        }
+        i = i + 1;
+    }
+    f64_sort_stable(lows, m, room);
+    f64_sort_stable(highs, m, room);
+    store64(ends, load64(lows + 8 * _abacus_low_place(m)));
+    store64(ends + 8, load64(highs + 8 * _abacus_high_place(m)));
+    return 0;
+}
+
+# ---- the axes ----
+
+# The label of a grid line: as many digits as tell it from its neighbour, and an exponent
+# where the zeros would take the room of the graph. At most 40 bytes at buf; its length.
+fn abacus_axis_label(value: f64, step: f64, largest: f64, buf) {
+    if (f64_eq(value, 0.0) == 1 || f64_gt(step, 0.0) == 0) {
+        store8(buf, 48);
+        store8(buf + 1, 0);
+        return 1;
+    }
+    var n = 0;
+    if (f64_ge(largest, 0.001) == 1 && f64_lt(largest, 1000000.0) == 1) {
+        var decimals = 0 - _abacus_power_of(step);
+        if (decimals < 0) { decimals = 0; }
+        if (decimals > 9) { decimals = 9; }
+        n = fmt_float_fixed_buf(value, buf, decimals);
+    } else {
+        var digits = _abacus_power_of(value) - _abacus_power_of(step);
+        if (digits < 0) { digits = 0; }
+        if (digits > 15) { digits = 15; }
+        n = fmt_float_exp_buf(value, buf, digits);
+    }
+    store8(buf + n, 0);
+    return n;
+}
+
+# The grid lines of an axis from low to high over `length` points of the screen, at round
+# values and `least` points or more apart. Returns how many there are, and puts at `out` the
+# first line's number, the digit and the power: line i is at i * digit * 10^power.
+fn abacus_grid_lines(low: f64, high: f64, length: f64, least: f64, out) {
+    var apart = f64_mul(f64_div(f64_sub(high, low), length), least);
+    if (f64_ge(apart, 0x0010000000000000) == 0 || f64_lt(apart, _ABACUS_Y_LIMIT) == 0) { return 0; }
+    var digit, power = _abacus_round_step(apart);
+    var step = _abacus_round_number(digit, power);
+    var first = f64_ceil(f64_div(low, step));
+    var last = f64_floor(f64_div(high, step));
+    if (f64_lt(f64_abs(first), _ABACUS_INT_LIMIT) == 0 || f64_lt(f64_abs(last), _ABACUS_INT_LIMIT) == 0) { return 0; }
+    store64(out, f64_to(first));
+    store64(out + 8, digit);
+    store64(out + 16, power);
+    if (f64_lt(last, first) == 1) { return 0; }
+    return f64_to(last) - f64_to(first) + 1;
+}
+fn abacus_grid_line(i, digit, power): f64 { return _abacus_round_number(i * digit, power); }

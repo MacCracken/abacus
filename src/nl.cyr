@@ -1,0 +1,205 @@
+# nl.cyr — typed text: "what is 15% of 230", "convert 5 km to miles", "rate = 4.5".
+#
+# Key words match in any case. All that is handed on keeps its own, because the symbols of
+# units (MW and mW) and variables do not. Nothing leaves the machine.
+
+enum AbacusQueryKind {
+    ABACUS_ASSIGNMENT;            # name = expression
+    ABACUS_CALCULATION;           # an expression
+    ABACUS_CONVERSION;            # a number, a unit and a unit
+    ABACUS_CURRENCY;              # two codes in capitals
+}
+
+# { kind, expression, name or first unit or code, second unit or code, the number as
+#   abacus_number writes it, the text they are parts of }
+enum AbacusQueryLayout {
+    _ABQ_KIND = 0;
+    _ABQ_EXPR = 8;
+    _ABQ_FROM = 16;
+    _ABQ_TO = 24;
+    _ABQ_NUMBER = 32;
+    _ABQ_TEXT = 4136;
+    ABACUS_QUERY_SIZE = 8240;
+}
+
+# Room for what a text asks for, or 0 when the allocator refuses it.
+fn abacus_query_new() { return alloc(ABACUS_QUERY_SIZE); }
+
+fn abacus_query_kind(q) { return load64(q + _ABQ_KIND); }
+fn abacus_query_expr(q) { return load64(q + _ABQ_EXPR); }
+fn abacus_query_name(q) { return load64(q + _ABQ_FROM); }
+fn abacus_query_from(q) { return load64(q + _ABQ_FROM); }
+fn abacus_query_to(q) { return load64(q + _ABQ_TO); }
+fn abacus_query_number(q) { return q + _ABQ_NUMBER; }
+
+var _ABACUS_VERBS = "what is |what's |calculate |compute |eval |how much is |";
+var _ABACUS_CURRENCIES = "usd eur gbp jpy cad aud chf cny inr krw brl mxn sek nok dkk nzd sgd hkd try rub zar pln thb "
+    + "twd ";
+
+# Reads `input` into q: 1, or 0 with the fault set. What q names stays until the next text.
+fn abacus_parse(f, input, q) {
+    abacus_fault_clear(f);
+    var len = strlen(input);
+    if (len > ABACUS_MAX_INPUT) { return abacus_fail(f, ABACUS_ERR_TOO_LONG); }
+    var text = q + _ABQ_TEXT;
+    var n = _abacus_plain(input, len, text);
+    if (n > 0 && (load8(text + n - 1) == 63 || load8(text + n - 1) == 46 || load8(text + n - 1) == 61)) { n = n - 1; }
+    while (n > 0 && load8(text + n - 1) == 32) { n = n - 1; }
+    store8(text + n, 0);
+
+    var at = 0;
+    while (at < n && load8(text + at) != 61) { at = at + 1; }
+    if (at < n) {
+        var end = at;
+        while (end > 0 && load8(text + end - 1) == 32) { end = end - 1; }
+        if (_abacus_is_name(text, end) == 1) {
+            store8(text + end, 0);
+            store64(q + _ABQ_KIND, ABACUS_ASSIGNMENT);
+            store64(q + _ABQ_FROM, text);
+            at = at + 1;
+            if (load8(text + at) == 32) { at = at + 1; }
+            store64(q + _ABQ_EXPR, text + at);
+            return 1;
+        }
+    }
+
+    if (n >= 8 && _abacus_same_n(text, "convert ", 8)) {
+        var r = _abacus_conversion(f, q, text + 8, n - 8);
+        if (r == 0 && abacus_fault_code(f) == 0) { return abacus_fail(f, ABACUS_ERR_CONVERSION_FORM); }
+        return r;
+    }
+    var skip = _abacus_verb(text, n);
+    text = text + skip;
+    n = n - skip;
+    if (_abacus_conversion(f, q, text, n) == 1) { return 1; }
+    if (abacus_fault_code(f) != 0) { return 0; }
+    store64(q + _ABQ_KIND, ABACUS_CALCULATION);
+    store64(q + _ABQ_EXPR, text);
+    return 1;
+}
+
+# The text with one blank between words and none around them, and with the minus sign and
+# the apostrophe of typeset text (U+2212, U+2019) as those of a keyboard. Its length.
+fn _abacus_plain(p, n, out) {
+    var o = 0;
+    var i = 0;
+    while (i < n) {
+        var b = _abacus_blank(p + i, n - i);
+        if (b > 0) {
+            if (o > 0 && load8(out + o - 1) != 32) { store8(out + o, 32); o = o + 1; }
+            i = i + b;
+        } elif (i + 2 < n && load8(p + i) == 0xE2 && load8(p + i + 1) == 0x88 && load8(p + i + 2) == 0x92) {
+            store8(out + o, 45);
+            o = o + 1;
+            i = i + 3;
+        } elif (i + 2 < n && load8(p + i) == 0xE2 && load8(p + i + 1) == 0x80 && load8(p + i + 2) == 0x99) {
+            store8(out + o, 39);
+            o = o + 1;
+            i = i + 3;
+        } else {
+            store8(out + o, load8(p + i));
+            o = o + 1;
+            i = i + 1;
+        }
+    }
+    if (o > 0 && load8(out + o - 1) == 32) { o = o - 1; }
+    return o;
+}
+
+fn _abacus_is_name(p, n) {
+    if (n == 0 || _abacus_is_digit(load8(p))) { return 0; }
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        if (_abacus_is_letter(c) == 0 && _abacus_is_digit(c) == 0 && c != 95) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# The length of the verb that the text begins with, its blank included, or 0.
+fn _abacus_verb(text, n) {
+    var i = 0;
+    while (load8(_ABACUS_VERBS + i) != 0) {
+        var k = 0;
+        while (load8(_ABACUS_VERBS + i + k) != 124) { k = k + 1; }
+        if (n >= k && _abacus_same_n(text, _ABACUS_VERBS + i, k)) { return k; }
+        i = i + k + 1;
+    }
+    return 0;
+}
+
+# "<number> <unit> to|in <unit>", where a unit may be several words and the first may touch
+# the number. 1 with it in q; 0 for another form, or with the fault set for a number that
+# is none.
+fn _abacus_conversion(f, q, body, n) {
+    var value = _abacus_split_number(q, body, n);
+    if (value == 0) { return 0; }
+    var i = value;
+    if (i < n && load8(body + i) == 32) { i = i + 1; }
+    # The connector: not the first word, which is a unit, as in "5 in to cm".
+    var from = i;
+    var to = 0;
+    var from_end = 0;
+    while (i < n && to == 0) {
+        while (i < n && load8(body + i) != 32) { i = i + 1; }
+        if (i + 3 < n && load8(body + i + 3) == 32 && (_abacus_same_n(body + i + 1, "to", 2)
+            || _abacus_same_n(body + i + 1, "in", 2))) {
+            from_end = i;
+            to = i + 4;
+        }
+        i = i + 1;
+    }
+    if (to == 0) { return 0; }
+    if (abacus_number(body, value, q + _ABQ_NUMBER) == 0) { return abacus_fail(f, ABACUS_ERR_NUMBER); }
+    store8(body + from_end, 0);
+    store64(q + _ABQ_FROM, body + from);
+    store64(q + _ABQ_TO, body + to);
+    store64(q + _ABQ_KIND, ABACUS_CONVERSION);
+    if (_abacus_is_code(body + from) == 1 && _abacus_is_code(body + to) == 1) {
+        store64(q + _ABQ_KIND, ABACUS_CURRENCY);
+        str_upper_cstr_inplace(body + from);
+        str_upper_cstr_inplace(body + to);
+    }
+    return 1;
+}
+
+fn _abacus_is_code(word) {
+    if (strlen(word) != 3) { return 0; }
+    var i = 0;
+    while (load8(_ABACUS_CURRENCIES + i) != 0) {
+        if (_abacus_same_n(word, _ABACUS_CURRENCIES + i, 3)) { return 1; }
+        i = i + 4;
+    }
+    return 0;
+}
+
+# The length of the number that the text begins with, alone or with a unit behind it, or 0.
+# It may be one that abacus_number refuses, as 1e999, which is not 1 and a unit "e999".
+fn _abacus_split_number(q, p, n) {
+    var word = 0;
+    while (word < n && load8(p + word) != 32) { word = word + 1; }
+    if (_abacus_is_numeric(q, p, word) == 1) { return word; }
+    # The longest one that a letter follows, so that 5e3m is 5e3 m.
+    var best = 0;
+    var i = 0;
+    var chars = 0;
+    while (i < word && chars < 40) {
+        var c = load8(p + i);
+        if ((_abacus_is_letter(c) == 1 || c >= 0xC2) && _abacus_is_numeric(q, p, i) == 1) { best = i; }
+        i = i + _abacus_char_len(p + i);
+        chars = chars + 1;
+    }
+    return best;
+}
+
+fn _abacus_is_numeric(q, p, n) {
+    if (n == 0) { return 0; }
+    var c = load8(p);
+    if (_abacus_is_digit(c) == 0 && c != 43 && c != 45 && c != 46) { return 0; }
+    if (abacus_number(p, n, q + _ABQ_NUMBER) == 1) { return 1; }
+    if (c == 43 || c == 45) { p = p + 1; n = n - 1; }
+    if (_abacus_is_decimal(p, n) == 1) { return 1; }
+    if (n == 3 && (_abacus_same_n(p, "inf", 3) || _abacus_same_n(p, "nan", 3))) { return 1; }
+    return n == 8 && _abacus_same_n(p, "infinity", 8);
+}

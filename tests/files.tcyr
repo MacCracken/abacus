@@ -1,0 +1,241 @@
+# The settings, the history and the files they are in.
+include "tests/support.cyr"
+include "lib/fs.cyr"
+
+fn at(dir, name) { return _abacus_join(dir, name); }
+fn mode_of(path) { var st[256]; if (xstat(path, &st) < 0) { return 0 - 1; } return load32(&st + STAT_MODE) & 0x1FF; }
+fn entries_in(dir) { return vec_len(dir_list(str_from(dir))); }
+fn reads(path, want) {
+    var n = 0;
+    var p = abacus_file_read(default_alloc(), path, &n);
+    if (p == 0) { p = "(none)"; }
+    return t_same(p, want, path);
+}
+fn error_of(path) { var n = 0; abacus_file_read(default_alloc(), path, &n); return n; }
+
+fn t_storage() {
+    assert_eq(abacus_data_dir_in(0), 0, "no HOME");
+    assert_eq(abacus_data_dir_in(""), 0, "an empty HOME");
+    assert_eq(abacus_data_dir_in("home"), 0, "a relative HOME");
+    t_same(abacus_data_dir_in("/home/x"), "/home/x/.abacus", "a HOME");
+    t_same(abacus_data_dir_in("/"), "/.abacus", "HOME on AGNOS");
+
+    var dir = t_dir();
+    assert_eq(error_of(at(dir, "none")), 0, "a file that is not there is no error");
+    assert_lt(error_of(dir), 0, "a directory");
+    assert_lt(error_of("/dev/null"), 0, "a device");
+    var large = at(dir, "large");
+    var fd = file_open(large, O_WRONLY | O_CREAT, 384);
+    xlseek(fd, ABACUS_MAX_FILE, 0);
+    file_write(fd, "x", 1);
+    file_close(fd);
+    assert_eq(error_of(large), 0 - 27, "a file that is too large");
+    xunlink(large);
+
+    var path = at(at(dir, "sub"), "file");
+    assert_eq(abacus_file_write(path, "one", 3), 0, "into a new directory");
+    var old = file_open(path, O_RDONLY, 0);
+    assert_eq(abacus_file_write(path, "two", 3), 0, "over a file");
+    reads(path, "two");
+    var was[8];
+    store64(&was, 0);
+    file_read(old, &was, 3);
+    file_close(old);
+    t_same(&was, "one", "who has the old file open has the old contents");
+    assert_eq(mode_of(path), 384, "only the user can read it");
+    assert_eq(mode_of(at(dir, "sub")), 448, "nor look into its directory");
+    sys_chmod(path, 420);
+    abacus_file_write(path, "two", 3);
+    assert_eq(mode_of(path), 384, "also when it was open to others");
+    assert_eq(entries_in(at(dir, "sub")), 1, "nothing is left beside it");
+    xmkdir(at(at(dir, "sub"), "taken"), 448);
+    assert_lt(abacus_file_write(at(at(dir, "sub"), "taken"), "three", 5), 0, "a directory cannot be replaced");
+    assert_eq(entries_in(at(dir, "sub")), 2, "nor is anything left after a failure");
+
+    # A symlink is written through: first to a file that is not there, then over it.
+    var link = at(dir, "link");
+    xsymlink("target", link);
+    abacus_file_write(link, "one", 3);
+    abacus_file_write(link, "two", 3);
+    assert_eq(is_symlink(str_from(link)), 1, "a symlink survives");
+    reads(at(dir, "target"), "two");
+    xsymlink("round", at(dir, "round"));
+    assert_eq(abacus_file_write(at(dir, "round"), "x", 1), 0 - 40, "a symlink to itself");
+    return 0;
+}
+
+fn settings(text) {
+    var dir = t_dir();
+    t_write(at(dir, "config.json"), text);
+    return abacus_config_load(dir);
+}
+fn are(c, history, width, height, plotter, theme, what) {
+    assert_eq(abacus_config_max_history(c), history, what);
+    assert_eq(abacus_config_width(c), width, what);
+    assert_eq(abacus_config_height(c), height, what);
+    assert_eq(abacus_config_plotter(c), plotter, what);
+    return t_same(abacus_config_theme(c), theme, what);
+}
+
+fn t_config() {
+    are(abacus_config_load(0), 200, 800, 560, 1, "mudra-dark", "no directory");
+    are(abacus_config_load(t_dir()), 200, 800, 560, 1, "mudra-dark", "no file");
+    are(settings("{\"max_history\": 5, \"hoosh_endpoint\": null}"), 5, 800, 560, 1, "mudra-dark", "one setting");
+    are(settings("{\"window_width\": 900.4, \"window_height\": 600, \"plotter_enabled\": false, \"theme\": \"shanta-dark\"}"),
+      200, 900, 600, 0, "shanta-dark", "the others");
+    # A wrong setting leaves the others.
+    are(settings("{\"max_history\": 0, \"window_width\": \"900\"}"), 0, 800, 560, 1, "mudra-dark", "a text for a width");
+    are(settings("{\"max_history\": 0, \"plotter_enabled\": 0}"), 0, 800, 560, 1, "mudra-dark", "a number for a truth");
+    are(settings("{\"max_history\": 0, \"window_height\": null}"), 0, 800, 560, 1, "mudra-dark", "nothing for a height");
+    are(settings("{\"max_history\": 0, \"theme\": 7}"), 0, 800, 560, 1, "mudra-dark", "a number for a name");
+    are(settings("{\"max_history\": 18446744073709551615, \"window_width\": -5, \"window_height\": 1e38}"),
+      1000, 520, 16384, 1, "mudra-dark", "hostile values");
+    are(settings(""), 200, 800, 560, 1, "mudra-dark", "an empty file");
+    are(settings("{"), 200, 800, 560, 1, "mudra-dark", "half a file");
+    are(settings("[]"), 200, 800, 560, 1, "mudra-dark", "an array");
+    are(settings("{\"max_history\": -1}"), 200, 800, 560, 1, "mudra-dark", "a negative count");
+    are(settings("{\"max_history\": 1.5}"), 200, 800, 560, 1, "mudra-dark", "half an entry");
+    return 0;
+}
+
+fn push(h, text) { return abacus_history_push(h, str_from(text), str_from(text)); }
+fn has(h, i, want) { return t_same(str_data(abacus_entry_input(abacus_history_at(h, i))), want, want); }
+
+fn t_history() {
+    var h = abacus_history_new(2);
+    push(h, "1"); push(h, "2"); push(h, "3");
+    assert_eq(abacus_history_count(h), 2, "the oldest is dropped");
+    has(h, 0, "2");
+    has(h, 1, "3");
+    var none = abacus_history_new(0);
+    push(none, "1");
+    assert_eq(abacus_history_count(none), 0, "0 keeps none");
+    h = abacus_history_new(9);
+    push(h, "x"); push(h, "x");
+    abacus_history_push(h, str_from("x"), str_from("2"));
+    assert_eq(abacus_history_count(h), 2, "a repeated entry adds nothing");
+
+    var dir = t_dir();
+    var path = at(dir, "history.json");
+    h = abacus_history_load(dir, 10);
+    push(h, "2 + 3");
+    abacus_history_push(h, str_from("\"é\" \x01"), str_from("\n"));
+    assert_eq(abacus_history_save_error(h), 0, "saved");
+    var again = abacus_history_load(dir, 10);
+    assert_eq(abacus_history_count(again), 2, "after a restart");
+    has(again, 0, "2 + 3");
+    has(again, 1, "\"é\" \x01");
+    assert_eq(abacus_entry_secs(abacus_history_at(again, 1)), abacus_entry_secs(abacus_history_at(h, 1)), "the time");
+    var before = t_read(path);
+    push(again, "9");
+    assert_eq(memeq(t_read(path), before, strlen(before) - 1), 1, "what was there is written as it was");
+    again = abacus_history_load(dir, 1);
+    assert_eq(abacus_history_count(again), 1, "the newest one");
+    has(again, 0, "9");
+    abacus_history_clear(h);
+    t_same(t_read(path), "[]", "cleared");
+
+    # The file of abacus 2026.12.26, with times to the nanosecond and to the second
+    var rust = "[{\"input\":\"1 + 1\",\"result\":\"2\",\"timestamp\":\"2026-12-26T23:16:05.123456789Z\"},"
+        + "{\"input\":\"\\\"é\\\"\\u0001\",\"result\":\"\\n\",\"timestamp\":\"2026-12-26T23:16:06Z\"},"
+        + "{\"input\":\"3\",\"result\":\"3\",\"timestamp\":\"2026-12-26T23:16:07.5Z\"}]";
+    t_write(path, rust);
+    h = abacus_history_load(dir, 10);
+    assert_eq(abacus_history_count(h), 3, "a file of 2026.12.26");
+    push(h, "4");
+    assert_eq(memeq(t_read(path), rust, strlen(rust) - 1), 1, "is kept byte for byte");
+
+    # Who keeps no history has no file with one.
+    abacus_history_load(dir, 0);
+    t_same(t_read(path), "[]", "no history, no file with one");
+    # Nor has it entries that abacus cannot have written.
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "[{\"input\":\"");
+    str_builder_add_cstr(sb, t_repeat("9", 5000, ""));
+    str_builder_add_cstr(sb, "\",\"result\":\"2\",\"timestamp\":\"2026-12-26T23:16:06Z\"},{\"input\":\"1\",\"result\":\"1\",\"timestamp\":\"2026-12-26T23:16:06Z\"}]");
+    t_write(path, str_data(str_builder_build(sb)));
+    h = abacus_history_load(dir, 1);
+    assert_eq(abacus_history_count(h), 1, "an entry that is too long");
+    has(h, 0, "1");
+    return 0;
+}
+
+fn t_history_files_that_are_none() {
+    var dir = t_dir();
+    var path = at(dir, "history.json");
+    var texts = vec_new();
+    vec_push(texts, "[{");
+    vec_push(texts, "\xFF\xFE");
+    vec_push(texts, "{}");
+    vec_push(texts, "[{\"input\":\"1\",\"result\":\"1\"}]");
+    vec_push(texts, "[{\"input\":\"1\",\"result\":\"1\",\"timestamp\":\"yesterday\"}]");
+    var i = 0;
+    while (i < vec_len(texts)) {
+        t_write(path, vec_get(texts, i));
+        var fresh = abacus_history_load(dir, 10);
+        assert_eq(abacus_history_count(fresh), 0, "a broken file has no entries");
+        push(fresh, "1");
+        t_same(t_read(at(dir, "history.json.broken")), vec_get(texts, i), "it is set aside");
+        assert_eq(abacus_history_count(abacus_history_load(dir, 10)), 1, "and a new one begun");
+        i = i + 1;
+    }
+    # One that cannot be read is left alone, and so is one that cannot be replaced.
+    dir = t_dir();
+    path = at(dir, "history.json");
+    xmkdir(path, 448);
+    var h = abacus_history_load(dir, 10);
+    push(h, "1");
+    assert_eq(is_dir(str_from(path)), 1, "a directory is left alone");
+    assert_eq(abacus_history_count(h), 1, "and there is a history");
+    assert_eq(abacus_history_save_error(h), 0, "that is not saved");
+    dir = t_dir();
+    path = at(dir, "history.json");
+    h = abacus_history_load(dir, 10);
+    push(h, "1");
+    xunlink(path);
+    xmkdir(path, 448);
+    abacus_history_clear(h);
+    assert_lt(abacus_history_save_error(h), 0, "a failed save is known");
+    var buf[32];
+    t_same(abacus_file_error(abacus_history_save_error(h), &buf), "is a directory", "and why");
+    return 0;
+}
+
+fn t_times() {
+    var dir = t_dir();
+    t_write(at(dir, "history.json"), "[{\"input\":\"1\",\"result\":\"1\",\"timestamp\":\"2026-12-25T06:59:00Z\"},"
+      + "{\"input\":\"2\",\"result\":\"2\",\"timestamp\":\"2026-12-25T07:00:00Z\"},"
+      + "{\"input\":\"3\",\"result\":\"3\",\"timestamp\":\"2026-12-26T00:30:00Z\"}]");
+    var h = abacus_history_load(dir, 3);
+    var west = tz_load_spec("<-07>7");
+    var date[24];
+    var clock[8];
+    abacus_entry_date(west, abacus_history_at(h, 0), &date);
+    abacus_entry_clock(west, abacus_history_at(h, 0), &clock);
+    t_same(&date, "2026-12-24", "the day before in the west");
+    t_same(&clock, "23:59", "a minute to midnight");
+    abacus_entry_date(west, abacus_history_at(h, 1), &date);
+    abacus_entry_clock(west, abacus_history_at(h, 1), &clock);
+    t_same(&date, "2026-12-25", "and the next");
+    t_same(&clock, "00:00", "at midnight");
+    abacus_entry_date(0, abacus_history_at(h, 2), &date);
+    abacus_entry_clock(0, abacus_history_at(h, 2), &clock);
+    t_same(&date, "2026-12-26", "without a zone");
+    t_same(&clock, "00:30", "it is UTC");
+    t_same(abacus_time_name(west), "Time", "a zone");
+    t_same(abacus_time_name(0), "UTC", "no zone");
+    return 0;
+}
+
+fn main() {
+    t_init();
+    sakshi_set_level(0);
+    t_storage();
+    t_config();
+    t_history();
+    t_history_files_that_are_none();
+    t_times();
+    return t_end();
+}
+var r = main();
+sys_exit_group(r);

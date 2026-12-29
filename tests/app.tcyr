@@ -1,0 +1,166 @@
+include "tests/support.cyr"
+
+fn app_new() { return abacus_app_new(abacus_config_default(), abacus_history_new(200)); }
+fn get(app, field) { return abacus_app_get(app, field); }
+fn result_of(app) {
+    if (get(app, ABACUS_APP_RESULT) == 0) { return abacus_fault_text(get(app, ABACUS_APP_ERROR)); }
+    return str_data(get(app, ABACUS_APP_RESULT));
+}
+fn evaluates(app, input, want) {
+    abacus_field_set(get(app, ABACUS_APP_INPUT), input);
+    abacus_app_evaluate(app);
+    return t_same(result_of(app), want, input);
+}
+fn count(app) { return abacus_history_count(get(app, ABACUS_APP_HISTORY)); }
+fn entry(app, i) { return str_data(abacus_entry_input(abacus_history_at(get(app, ABACUS_APP_HISTORY), i))); }
+
+fn t_examples() {
+    var app = app_new();
+    assert_eq(get(app, ABACUS_APP_VIEW), ABACUS_VIEW_CALCULATOR, "the first view");
+    evaluates(app, "2 + 3", "5");
+    assert_eq(count(app), 1, "one entry");
+    evaluates(app, "sqrt(144) + 15%", "12.15");
+    evaluates(app, "sqrt(144) * 2", "24");
+    evaluates(app, "what is 20% of 500", "100");
+    evaluates(app, "x = 15% of 200", "30");
+    evaluates(app, "what's 15% of 847?", "127.05");
+    evaluates(app, "convert 5 miles to km", "5 mi = 8.04672 km");
+    evaluates(app, "convert 5 km to miles", "5 km = 3.10685596118667 mi");
+    # Capitals in variables and units count.
+    evaluates(app, "Rate = 42", "42");
+    evaluates(app, "Rate + 1", "43");
+    evaluates(app, "what is Rate / 2", "21");
+    evaluates(app, "5 MW to kW", "5 MW = 5000 kW");
+    evaluates(app, "5 mW to W", "5 mW = 0.005 W");
+    return 0;
+}
+
+fn t_failures_are_errors_and_not_history() {
+    var app = app_new();
+    evaluates(app, "1/0", "Division by zero");
+    evaluates(app, "10^400", "Result is too large");
+    evaluates(app, "pi = 3", "'pi' is built in and cannot be assigned");
+    evaluates(app, "hello", "Unknown variable: hello");
+    evaluates(app, "5 Mb to B", "Unknown unit: Mb (MB is megabyte)");
+    evaluates(app, "100 usd to eur", "No exchange rates available for USD to EUR");
+    evaluates(app, "5 km to kg", "Incompatible units: kilometer and kilogram are different categories");
+    evaluates(app, "x == 5", "Parse error: Unexpected character: =");
+    evaluates(app, t_repeat("-", 300000, ""), "Expression too long (the limit is 4096 bytes)");
+    evaluates(app, t_repeat("1", 4000, t_repeat(" ", 200, "+ 1")), "Expression too long (the limit is 4096 bytes)");
+    evaluates(app, "   ", "");
+    assert_eq(count(app), 0, "no entries");
+    # A failed assignment changes nothing.
+    evaluates(app, "x = 42", "42");
+    evaluates(app, "x = 1/0", "Division by zero");
+    evaluates(app, "x", "42");
+    return 0;
+}
+
+fn t_reuse() {
+    var app = app_new();
+    evaluates(app, "x = 1", "1");
+    evaluates(app, "x = x + 1", "2");
+    abacus_app_show(app, ABACUS_VIEW_HISTORY);
+    abacus_app_reuse(app, "x = x + 1");
+    assert_eq(get(app, ABACUS_APP_VIEW), ABACUS_VIEW_CALCULATOR, "back in the calculator");
+    assert_eq(get(app, ABACUS_APP_FOCUS_INPUT), 1, "with the keyboard");
+    t_same(get(app, ABACUS_APP_INPUT), "x = x + 1", "its text");
+    assert_eq(get(app, ABACUS_APP_RESULT), 0, "an assignment is not repeated");
+    abacus_app_reuse(app, "x");
+    t_same(result_of(app), "2", "anything else is evaluated");
+    abacus_field_set(get(app, ABACUS_APP_INPUT), "x + 1");
+    abacus_app_edited(app);
+    assert_eq(get(app, ABACUS_APP_RESULT), 0, "an answer does not stay beside another text");
+    return 0;
+}
+
+fn converter(app, value, from, to) {
+    abacus_field_set(get(app, ABACUS_APP_VALUE), value);
+    store64(app + ABACUS_APP_FROM, abacus_unit_find(T_F, from));
+    store64(app + ABACUS_APP_TO, abacus_unit_find(T_F, to));
+    return abacus_app_convert(app);
+}
+
+fn t_converter() {
+    var app = app_new();
+    assert_eq(converter(app, " 100 ", "celsius", "fahrenheit"), 1, "converted");
+    t_same(str_data(get(app, ABACUS_APP_CONVERTED)), "100 °C = 212 °F", "100 C");
+    assert_eq(count(app), 0, "nothing recorded yet");
+    abacus_app_record(app);
+    abacus_app_record(app);
+    assert_eq(count(app), 1, "recorded once");
+    t_same(entry(app, 0), "100 celsius to fahrenheit", "as text that the calculator reads");
+    evaluates(app, entry(app, 0), "100 °C = 212 °F");
+
+    converter(app, "nan", "meter", "foot");
+    t_same(abacus_fault_text(get(app, ABACUS_APP_CONVERT_ERROR)), "Invalid number", "nan");
+    assert_eq(get(app, ABACUS_APP_CONVERTED), 0, "no result beside an error");
+    converter(app, "1,5", "meter", "foot");
+    t_same(abacus_fault_text(get(app, ABACUS_APP_CONVERT_ERROR)), "Invalid number", "1,5");
+    converter(app, "1e308", "kilometer", "millimeter");
+    t_same(abacus_fault_text(get(app, ABACUS_APP_CONVERT_ERROR)), "Result is too large", "1e308 km");
+    converter(app, "", "meter", "foot");
+    t_same(abacus_fault_text(get(app, ABACUS_APP_CONVERT_ERROR)), "", "nothing typed");
+
+    # Leaving the view records what is shown.
+    app = app_new();
+    abacus_app_show(app, ABACUS_VIEW_CONVERTER);
+    abacus_field_set(get(app, ABACUS_APP_VALUE), "5");
+    abacus_app_choose(app, ABACUS_APP_FROM, abacus_unit_find(T_F, "kilometer"));
+    assert_eq(count(app), 0, "one unit is no conversion");
+    abacus_app_choose(app, ABACUS_APP_TO, abacus_unit_find(T_F, "meter"));
+    assert_eq(count(app), 1, "a chosen unit completes it");
+    abacus_app_swap(app);
+    t_same(entry(app, 1), "5 meter to kilometer", "swapped");
+    abacus_field_set(get(app, ABACUS_APP_VALUE), "56");
+    abacus_app_convert(app);
+    abacus_app_show(app, ABACUS_VIEW_HISTORY);
+    t_same(entry(app, 2), "56 meter to kilometer", "recorded on the way out");
+    abacus_app_category(app, ABACUS_MASS);
+    assert_eq(get(app, ABACUS_APP_FROM), 0, "another category begins without units");
+    assert_eq(get(app, ABACUS_APP_CONVERTED), 0, "and without a result");
+    return 0;
+}
+
+fn t_plot_follows_the_variables() {
+    var app = app_new();
+    var p = get(app, ABACUS_APP_PLOT);
+    abacus_field_set(get(app, ABACUS_APP_PLOT_INPUT), "a * x");
+    abacus_app_plot(app);
+    assert_eq(abacus_plot_is_shown(p), 0, "a is not known");
+    t_same(abacus_fault_text(get(app, ABACUS_APP_PLOT_ERROR)), "Unknown variable: a", "and that is said");
+    evaluates(app, "a = 2", "2");
+    assert_eq(abacus_plot_is_shown(p), 1, "a is known");
+    assert_eq(abacus_plot_y(p, 0), -20.0, "a * x at -10");
+    assert_eq(abacus_app_plot_range(app, 0.0, 1.0), 1, "another range");
+    assert_eq(abacus_plot_x(p, 0), 0.0, "begins where it should");
+    return 0;
+}
+
+fn t_settings_and_history_are_there_after_a_restart() {
+    var dir = t_dir();
+    t_write(_abacus_join(dir, "config.json"), "{\"max_history\": 2, \"plotter_enabled\": false, \"theme\": \"shanta-light\"}");
+    var app = abacus_app_open(dir);
+    evaluates(app, "1 + 1", "2");
+    evaluates(app, "2 + 2", "4");
+    evaluates(app, "3 + 3", "6");
+    app = abacus_app_open(dir);
+    assert_eq(count(app), 2, "two entries");
+    t_same(entry(app, 0), "2 + 2", "the older");
+    t_same(entry(app, 1), "3 + 3", "the newer");
+    assert_eq(get(app, ABACUS_APP_PLOTTER), 0, "no plotter");
+    return 0;
+}
+
+fn main() {
+    t_init();
+    t_examples();
+    t_failures_are_errors_and_not_history();
+    t_reuse();
+    t_converter();
+    t_plot_follows_the_variables();
+    t_settings_and_history_are_there_after_a_restart();
+    return t_end();
+}
+var r = main();
+sys_exit_group(r);

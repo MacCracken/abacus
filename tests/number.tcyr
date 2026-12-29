@@ -1,0 +1,63 @@
+include "tests/support.cyr"
+
+fn shown(x: f64, want) { return t_same(str_data(abacus_format(x)), want, want); }
+
+fn t_numbers_read_well() {
+    shown(0.0, "0");
+    shown(0x8000000000000000, "0");
+    shown(5.0, "5");
+    shown(-2.5, "-2.5");
+    shown(f64_add(0.1, 0.2), "0.3");
+    shown(0x406A7FFFFFFFFFFF, "212");                                     # 211.99999999999997
+    shown(f64_div(1.0, 3.0), "0.333333333333333");
+    shown(9007199254740991.0, "9007199254740991");
+    shown(-9007199254740991.0, "-9007199254740991");
+    shown(9007199254740992.0, "9.00719925474099e15");
+    shown(f64_parse("1e16"), "1e16");
+    shown(f64_parse("1.5e300"), "1.5e300");
+    shown(0.000001, "0.000001");
+    shown(f64_parse("-1.2e-7"), "-1.2e-7");
+    shown(f64_parse("9.999999999999999e-7"), "0.000001");
+    shown(100000000000000.5, "100000000000000");                          # ties go to the even digit
+    shown(100000000000001.5, "100000000000002");
+    shown(0x7FEFFFFFFFFFFFFF, "1.7976931348623157e308");
+    shown(0xFFEFFFFFFFFFFFFF, "-1.7976931348623157e308");
+    shown(f64_parse("5e-324"), "4.94065645841247e-324");
+    return 0;
+}
+
+fn number(text, want) {
+    var out[4200];
+    assert_eq(abacus_number(text, strlen(text), &out), 1, text);
+    return t_same(&out, want, text);
+}
+fn none(text) {
+    var out[4200];
+    return assert_eq(abacus_number(text, strlen(text), &out), 0, text);
+}
+
+fn t_numbers_are_plain_and_finite() {
+    number(" -2.5e3 ", "-2.5e3");
+    number(".5", ".5");
+    number("5.", "5.");
+    number("+7", "7");
+    number("0e5", "0e5");
+    number("0e-999", "0e-999");
+    number("1,000", "1000");
+    number("-1,234,567.25", "-1234567.25");
+    number("\xC2\xA05", "5");
+    none(""); none("-"); none("."); none("inf"); none("nan"); none("-infinity"); none("1e999"); none("1e-400");
+    none("0x10"); none("1_000"); none("1,5"); none("1,0000"); none(",000"); none("1.5,000"); none("1000,000"); none("1,,000");
+    none("1e"); none("1e+"); none("--1"); none("1 2");
+    none(t_repeat("1", 4097, ""));
+    return 0;
+}
+
+fn main() {
+    t_init();
+    t_numbers_read_well();
+    t_numbers_are_plain_and_finite();
+    return t_end();
+}
+var r = main();
+sys_exit_group(r);

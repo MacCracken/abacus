@@ -1,0 +1,566 @@
+# units.cyr — the units, how they are found by what is typed, and conversion.
+#
+# A factor is written as its definition has it, as one decimal or as two of them to divide,
+# and both are taken exactly. So a conversion has one rounding, that of its result
+# (docs/adr/001-one-error-limit.md). abaco's registry has its factors to 107 bits and the
+# zero of the Kelvin scale as an f64, which is not enough for that: 300 K would be
+# 26.850000000000023 C.
+#
+# Sources: the SI Brochure, 9th edition (BIPM 2019); NIST Special Publication 811 (2008),
+# appendix B; the yard and pound agreement of 1959; IEC 80000-13 for the binary prefixes.
+
+enum AbacusCategory {
+    ABACUS_LENGTH;
+    ABACUS_MASS;
+    ABACUS_TEMPERATURE;
+    ABACUS_TIME;
+    ABACUS_DATA_SIZE;
+    ABACUS_SPEED;
+    ABACUS_AREA;
+    ABACUS_VOLUME;
+    ABACUS_ENERGY;
+    ABACUS_PRESSURE;
+    ABACUS_ANGLE;
+    ABACUS_FREQUENCY;
+    ABACUS_FORCE;
+    ABACUS_POWER;
+    ABACUS_FUEL_ECONOMY;
+    ABACUS_DENSITY;
+    ABACUS_LUMINOSITY;
+    ABACUS_VISCOSITY;
+    ABACUS_CATEGORIES;
+}
+
+# How a unit relates to the base unit of its category.
+enum AbacusUnitKind {
+    _ABU_LINEAR;                  # value * num / den
+    _ABU_PI;                      # value * num / den * pi
+    _ABU_INVERSE;                 # num / den / value
+}
+
+# { name, symbol, category, num, den, kind, offset }: the offset is added to a value first.
+enum AbacusUnitLayout {
+    _ABU_NAME = 0;
+    _ABU_SYMBOL = 8;
+    _ABU_CATEGORY = 16;
+    _ABU_NUM = 24;
+    _ABU_DEN = 32;
+    _ABU_KIND = 40;
+    _ABU_OFFSET = 48;
+    _ABU_SIZE = 56;
+}
+const ABACUS_UNITS = 103;
+
+var _ABACUS_UNIT_TABLE: i64[721];                 # 103 units of 7 fields
+var _ABACUS_UNIT_COUNT = 0;
+
+fn abacus_category_name(category) {
+    switch (category) {
+        case ABACUS_LENGTH: return "Length";
+        case ABACUS_MASS: return "Mass";
+        case ABACUS_TEMPERATURE: return "Temperature";
+        case ABACUS_TIME: return "Time";
+        case ABACUS_DATA_SIZE: return "Data Size";
+        case ABACUS_SPEED: return "Speed";
+        case ABACUS_AREA: return "Area";
+        case ABACUS_VOLUME: return "Volume";
+        case ABACUS_ENERGY: return "Energy";
+        case ABACUS_PRESSURE: return "Pressure";
+        case ABACUS_ANGLE: return "Angle";
+        case ABACUS_FREQUENCY: return "Frequency";
+        case ABACUS_FORCE: return "Force";
+        case ABACUS_POWER: return "Power";
+        case ABACUS_FUEL_ECONOMY: return "Fuel Economy";
+        case ABACUS_DENSITY: return "Density";
+        case ABACUS_LUMINOSITY: return "Luminosity";
+        case ABACUS_VISCOSITY: return "Viscosity";
+    }
+    return "";
+}
+
+fn _abacus_unit_add(category, name, symbol, num, den, kind, offset) {
+    var u = &_ABACUS_UNIT_TABLE + _ABACUS_UNIT_COUNT * _ABU_SIZE;
+    store64(u + _ABU_NAME, name);
+    store64(u + _ABU_SYMBOL, symbol);
+    store64(u + _ABU_CATEGORY, category);
+    store64(u + _ABU_NUM, num);
+    store64(u + _ABU_DEN, den);
+    store64(u + _ABU_KIND, kind);
+    store64(u + _ABU_OFFSET, offset);
+    _ABACUS_UNIT_COUNT = _ABACUS_UNIT_COUNT + 1;
+    return 0;
+}
+fn _abacus_unit(category, name, symbol, factor) {
+    return _abacus_unit_add(category, name, symbol, factor, "1", _ABU_LINEAR, 0);
+}
+fn _abacus_unit_ratio(category, name, symbol, num, den) {
+    return _abacus_unit_add(category, name, symbol, num, den, _ABU_LINEAR, 0);
+}
+
+# Fills the table, once. The order is that of the lists.
+fn abacus_units_init() {
+    if (_ABACUS_UNIT_COUNT > 0) { return 0; }
+
+    # In metres. The yard is 0.9144 m by the agreement of 1959.
+    _abacus_unit(ABACUS_LENGTH, "meter", "m", "1");
+    _abacus_unit(ABACUS_LENGTH, "kilometer", "km", "1000");
+    _abacus_unit(ABACUS_LENGTH, "centimeter", "cm", "0.01");
+    _abacus_unit(ABACUS_LENGTH, "millimeter", "mm", "0.001");
+    _abacus_unit(ABACUS_LENGTH, "mile", "mi", "1609.344");
+    _abacus_unit(ABACUS_LENGTH, "yard", "yd", "0.9144");
+    _abacus_unit(ABACUS_LENGTH, "foot", "ft", "0.3048");
+    _abacus_unit(ABACUS_LENGTH, "inch", "in", "0.0254");
+    _abacus_unit(ABACUS_LENGTH, "nautical_mile", "nmi", "1852");
+
+    # In kilograms. The pound is 0.45359237 kg by the same agreement, and has 16 ounces.
+    _abacus_unit(ABACUS_MASS, "kilogram", "kg", "1");
+    _abacus_unit(ABACUS_MASS, "gram", "g", "0.001");
+    _abacus_unit(ABACUS_MASS, "milligram", "mg", "0.000001");
+    _abacus_unit(ABACUS_MASS, "pound", "lb", "0.45359237");
+    _abacus_unit_ratio(ABACUS_MASS, "ounce", "oz", "0.45359237", "16");
+    _abacus_unit(ABACUS_MASS, "ton", "t", "1000");
+    _abacus_unit(ABACUS_MASS, "stone", "st", "6.35029318");
+
+    # In degrees Celsius, whose zero is 273.15 K (SI Brochure, 2.3.1).
+    _abacus_unit(ABACUS_TEMPERATURE, "celsius", "C", "1");
+    _abacus_unit_add(ABACUS_TEMPERATURE, "fahrenheit", "F", "5", "9", _ABU_LINEAR, "-32");
+    _abacus_unit_add(ABACUS_TEMPERATURE, "kelvin", "K", "1", "1", _ABU_LINEAR, "-273.15");
+
+    # In seconds. The year is the Julian one of 365.25 days, as in astronomy.
+    _abacus_unit(ABACUS_TIME, "second", "s", "1");
+    _abacus_unit(ABACUS_TIME, "minute", "min", "60");
+    _abacus_unit(ABACUS_TIME, "hour", "hr", "3600");
+    _abacus_unit(ABACUS_TIME, "day", "d", "86400");
+    _abacus_unit(ABACUS_TIME, "week", "wk", "604800");
+    _abacus_unit(ABACUS_TIME, "year", "yr", "31557600");
+
+    # In bytes
+    _abacus_unit(ABACUS_DATA_SIZE, "byte", "B", "1");
+    _abacus_unit(ABACUS_DATA_SIZE, "kilobyte", "kB", "1e3");
+    _abacus_unit(ABACUS_DATA_SIZE, "megabyte", "MB", "1e6");
+    _abacus_unit(ABACUS_DATA_SIZE, "gigabyte", "GB", "1e9");
+    _abacus_unit(ABACUS_DATA_SIZE, "terabyte", "TB", "1e12");
+    _abacus_unit(ABACUS_DATA_SIZE, "petabyte", "PB", "1e15");
+    _abacus_unit(ABACUS_DATA_SIZE, "kibibyte", "KiB", "1024");
+    _abacus_unit(ABACUS_DATA_SIZE, "mebibyte", "MiB", "1048576");
+    _abacus_unit(ABACUS_DATA_SIZE, "gibibyte", "GiB", "1073741824");
+    _abacus_unit(ABACUS_DATA_SIZE, "tebibyte", "TiB", "1099511627776");
+    _abacus_unit(ABACUS_DATA_SIZE, "pebibyte", "PiB", "1125899906842624");
+
+    # In metres per second
+    _abacus_unit(ABACUS_SPEED, "meters_per_second", "m/s", "1");
+    _abacus_unit_ratio(ABACUS_SPEED, "kilometers_per_hour", "km/h", "1000", "3600");
+    _abacus_unit(ABACUS_SPEED, "miles_per_hour", "mph", "0.44704");
+    _abacus_unit_ratio(ABACUS_SPEED, "knot", "kn", "1852", "3600");
+
+    # In square metres. The acre is 43,560 square feet of the international foot.
+    _abacus_unit(ABACUS_AREA, "square_meter", "m2", "1");
+    _abacus_unit(ABACUS_AREA, "square_kilometer", "km2", "1e6");
+    _abacus_unit(ABACUS_AREA, "hectare", "ha", "1e4");
+    _abacus_unit(ABACUS_AREA, "acre", "ac", "4046.8564224");
+    _abacus_unit(ABACUS_AREA, "square_foot", "ft2", "0.09290304");
+
+    # In litres. The US gallon is 231 cubic inches, 4 quarts, 8 pints, 16 cups, 256
+    # tablespoons and 768 teaspoons.
+    _abacus_unit(ABACUS_VOLUME, "liter", "L", "1");
+    _abacus_unit(ABACUS_VOLUME, "milliliter", "mL", "0.001");
+    _abacus_unit(ABACUS_VOLUME, "gallon", "gal", "3.785411784");
+    _abacus_unit_ratio(ABACUS_VOLUME, "quart", "qt", "3.785411784", "4");
+    _abacus_unit_ratio(ABACUS_VOLUME, "pint", "pt", "3.785411784", "8");
+    _abacus_unit_ratio(ABACUS_VOLUME, "cup", "cup", "3.785411784", "16");
+    _abacus_unit_ratio(ABACUS_VOLUME, "tablespoon", "tbsp", "3.785411784", "256");
+    _abacus_unit_ratio(ABACUS_VOLUME, "teaspoon", "tsp", "3.785411784", "768");
+
+    # In joules: the thermochemical calorie, the BTU of the International Table, and the
+    # electronvolt by the elementary charge of the SI.
+    _abacus_unit(ABACUS_ENERGY, "joule", "J", "1");
+    _abacus_unit(ABACUS_ENERGY, "kilojoule", "kJ", "1000");
+    _abacus_unit(ABACUS_ENERGY, "calorie", "cal", "4.184");
+    _abacus_unit(ABACUS_ENERGY, "kilocalorie", "kcal", "4184");
+    _abacus_unit(ABACUS_ENERGY, "watt_hour", "Wh", "3600");
+    _abacus_unit(ABACUS_ENERGY, "kilowatt_hour", "kWh", "3.6e6");
+    _abacus_unit(ABACUS_ENERGY, "btu", "BTU", "1055.05585262");
+    _abacus_unit(ABACUS_ENERGY, "electronvolt", "eV", "1.602176634e-19");
+
+    # In pascals: a pound-force on a square inch, the conventional millimetre of mercury
+    # (13.5951 g/cm3 at 9.80665 m/s2), and the torr, a 760th of an atmosphere.
+    _abacus_unit(ABACUS_PRESSURE, "pascal", "Pa", "1");
+    _abacus_unit(ABACUS_PRESSURE, "kilopascal", "kPa", "1000");
+    _abacus_unit(ABACUS_PRESSURE, "bar", "bar", "1e5");
+    _abacus_unit(ABACUS_PRESSURE, "atmosphere", "atm", "101325");
+    _abacus_unit_ratio(ABACUS_PRESSURE, "psi", "psi", "4.4482216152605", "0.00064516");
+    _abacus_unit(ABACUS_PRESSURE, "mmhg", "mmHg", "133.322387415");
+    _abacus_unit_ratio(ABACUS_PRESSURE, "torr", "torr", "101325", "760");
+
+    # In radians
+    _abacus_unit(ABACUS_ANGLE, "radian", "rad", "1");
+    _abacus_unit_add(ABACUS_ANGLE, "degree", "deg", "1", "180", _ABU_PI, 0);
+    _abacus_unit_add(ABACUS_ANGLE, "gradian", "grad", "1", "200", _ABU_PI, 0);
+    _abacus_unit_add(ABACUS_ANGLE, "arcminute", "arcmin", "1", "10800", _ABU_PI, 0);
+    _abacus_unit_add(ABACUS_ANGLE, "arcsecond", "arcsec", "1", "648000", _ABU_PI, 0);
+
+    # In hertz
+    _abacus_unit(ABACUS_FREQUENCY, "hertz", "Hz", "1");
+    _abacus_unit(ABACUS_FREQUENCY, "kilohertz", "kHz", "1e3");
+    _abacus_unit(ABACUS_FREQUENCY, "megahertz", "MHz", "1e6");
+    _abacus_unit(ABACUS_FREQUENCY, "gigahertz", "GHz", "1e9");
+
+    # In newtons. The pound-force is a pound at standard gravity, 9.80665 m/s2.
+    _abacus_unit(ABACUS_FORCE, "newton", "N", "1");
+    _abacus_unit(ABACUS_FORCE, "kilonewton", "kN", "1000");
+    _abacus_unit(ABACUS_FORCE, "pound_force", "lbf", "4.4482216152605");
+    _abacus_unit(ABACUS_FORCE, "dyne", "dyn", "0.00001");
+    _abacus_unit(ABACUS_FORCE, "kilogram_force", "kgf", "9.80665");
+
+    # In watts. The horsepower is 550 foot pounds-force a second.
+    _abacus_unit(ABACUS_POWER, "watt", "W", "1");
+    _abacus_unit(ABACUS_POWER, "kilowatt", "kW", "1e3");
+    _abacus_unit(ABACUS_POWER, "megawatt", "MW", "1e6");
+    _abacus_unit(ABACUS_POWER, "horsepower", "hp", "745.69987158227022");
+    _abacus_unit(ABACUS_POWER, "milliwatt", "mW", "0.001");
+
+    # In kilometres per litre: the mile and the US gallon
+    _abacus_unit(ABACUS_FUEL_ECONOMY, "kilometers_per_liter", "km/L", "1");
+    _abacus_unit_ratio(ABACUS_FUEL_ECONOMY, "miles_per_gallon", "mpg", "1.609344", "3.785411784");
+    _abacus_unit_add(ABACUS_FUEL_ECONOMY, "liters_per_100km", "L/100km", "100", "1", _ABU_INVERSE, 0);
+
+    # In kilograms per cubic metre: a pound in a cubic foot
+    _abacus_unit(ABACUS_DENSITY, "kilogram_per_cubic_meter", "kg/m3", "1");
+    _abacus_unit(ABACUS_DENSITY, "gram_per_cubic_centimeter", "g/cm3", "1000");
+    _abacus_unit(ABACUS_DENSITY, "gram_per_milliliter", "g/mL", "1000");
+    _abacus_unit(ABACUS_DENSITY, "kilogram_per_liter", "kg/L", "1000");
+    _abacus_unit_ratio(ABACUS_DENSITY, "pound_per_cubic_foot", "lb/ft3", "0.45359237", "0.028316846592");
+
+    # In lux: a lumen on a square foot
+    _abacus_unit(ABACUS_LUMINOSITY, "lux", "lx", "1");
+    _abacus_unit_ratio(ABACUS_LUMINOSITY, "foot_candle", "fc", "1", "0.09290304");
+    _abacus_unit(ABACUS_LUMINOSITY, "lumen_per_square_meter", "lm/m2", "1");
+    _abacus_unit(ABACUS_LUMINOSITY, "phot", "ph", "1e4");
+
+    # In pascal seconds
+    _abacus_unit(ABACUS_VISCOSITY, "pascal_second", "Pa·s", "1");
+    _abacus_unit(ABACUS_VISCOSITY, "millipascal_second", "mPa·s", "0.001");
+    _abacus_unit(ABACUS_VISCOSITY, "poise", "P", "0.1");
+    _abacus_unit(ABACUS_VISCOSITY, "centipoise", "cP", "0.001");
+    return 0;
+}
+
+# The i-th unit, 0 <= i < ABACUS_UNITS.
+fn abacus_unit_at(i) { return &_ABACUS_UNIT_TABLE + i * _ABU_SIZE; }
+fn abacus_unit_name(u) { return load64(u + _ABU_NAME); }
+fn abacus_unit_symbol(u) { return load64(u + _ABU_SYMBOL); }
+fn abacus_unit_category(u) { return load64(u + _ABU_CATEGORY); }
+
+# A unit's symbol as it is shown with a value.
+fn abacus_unit_shown(u) {
+    if (streq(abacus_unit_symbol(u), "C") == 1) { return "°C"; }
+    if (streq(abacus_unit_symbol(u), "F") == 1) { return "°F"; }
+    return abacus_unit_symbol(u);
+}
+
+# ---- finding a unit ----
+
+# Spellings beside the names and symbols: "what is typed=symbol", each closed by a "|".
+# These count as they are written:
+var _ABACUS_SPELLINGS = "kns=kn|h=hr|km/hr=km/h|Pa s=Pa·s|Pa.s=Pa·s|mPa s=mPa·s|mPa.s=mPa·s|°C=C|°F=F|";
+# and these in any case, with "_" for a blank. The plural of a name needs none.
+var _ABACUS_WORDS = "degc=C|degf=F|centigrade=C|°c=C|°f=F|"
+    + "metre=m|kilometre=km|centimetre=cm|millimetre=mm|feet=ft|inches=in|"
+    + "kilogramme=kg|gramme=g|tonne=t|"
+    + "kph=km/h|kmh=km/h|kmph=km/h|meters/second=m/s|kilometre_per_hour=km/h|"
+    + "sec=s|litre=L|millilitre=mL|km_per_liter=km/L|km_per_litre=km/L|";
+
+# The symbol that `list` has for the n bytes at p, copied to `out`: 1, or 0 if it has none.
+fn _abacus_spelling(list, p, n, any_case, out) {
+    var i = 0;
+    while (load8(list + i) != 0) {
+        var same = 1;
+        var k = 0;
+        while (load8(list + i) != 61) {
+            if (k < n && any_case == 1 && _abacus_low(load8(p + k)) != load8(list + i)) { same = 0; }
+            if (k < n && any_case == 0 && load8(p + k) != load8(list + i)) { same = 0; }
+            k = k + 1;
+            i = i + 1;
+        }
+        i = i + 1;
+        var o = 0;
+        while (load8(list + i) != 124) {
+            if (same == 1 && k == n) { store8(out + o, load8(list + i)); o = o + 1; }
+            i = i + 1;
+        }
+        if (same == 1 && k == n) { store8(out + o, 0); return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _abacus_by_symbol(symbol) {
+    var i = 0;
+    while (i < ABACUS_UNITS) {
+        if (streq(abacus_unit_symbol(abacus_unit_at(i)), symbol) == 1) { return abacus_unit_at(i); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The unit whose name, symbol or other word is `word`, in any case: the last of them, as
+# milliwatt for "mw", which abacus_unit_find then refuses.
+fn _abacus_by_word(word) {
+    var symbol[16];
+    if (_abacus_spelling(_ABACUS_WORDS, word, strlen(word), 1, &symbol) == 1) { return _abacus_by_symbol(&symbol); }
+    var i = ABACUS_UNITS;
+    while (i > 0) {
+        i = i - 1;
+        var u = abacus_unit_at(i);
+        if (_abacus_same_word(word, abacus_unit_name(u)) == 1) { return u; }
+        if (_abacus_same_word(word, abacus_unit_symbol(u)) == 1) { return u; }
+    }
+    return 0;
+}
+
+# The unit that `text` names, or 0 with the fault set. A symbol of another unit is refused
+# with what it was near to: Mb are bits, mHz is not MHz, ms is a time.
+fn abacus_unit_find(f, text) {
+    abacus_units_init();
+    var typed[4104];
+    var n = 0;
+    var i = 0;
+    var len = strlen(text);
+    if (len > ABACUS_MAX_INPUT) { return abacus_fail(f, ABACUS_ERR_TOO_LONG); }
+    while (len > 0 && _abacus_blank(text, len) > 0) { i = _abacus_blank(text, len); text = text + i; len = len - i; }
+    while (len > 0 && load8(text + len - 1) == 32) { len = len - 1; }
+    # An exponent may be written as ^2 or as a raised figure.
+    i = 0;
+    while (i < len) {
+        var c = load8(text + i);
+        var d = 0;
+        if (i + 1 < len) { d = load8(text + i + 1); }
+        if (c == 94 && (d == 50 || d == 51)) { store8(&typed + n, d); i = i + 2; }
+        elif (c == 0xC2 && (d == 0xB2 || d == 0xB3)) { store8(&typed + n, d - 0x80); i = i + 2; }
+        else { store8(&typed + n, c); i = i + 1; }
+        n = n + 1;
+    }
+    store8(&typed + n, 0);
+
+    # "degrees C", "deg F"
+    var word = &typed;
+    var is_scale = 0;
+    if (n > 8 && _abacus_same_n(word, "degrees ", 8)) { is_scale = 8; }
+    elif (n > 7 && _abacus_same_n(word, "degree ", 7)) { is_scale = 7; }
+    elif (n > 4 && _abacus_same_n(word, "deg ", 4)) { is_scale = 4; }
+    word = word + is_scale;
+    n = n - is_scale;
+    var spelled[16];
+    var u = 0;
+    var is_word = _abacus_spelling(_ABACUS_SPELLINGS, word, n, 0, &spelled);
+    if (is_word == 1) { u = _abacus_by_symbol(&spelled); }
+    if (u == 0) { u = _abacus_by_symbol(word); }
+    if (u == 0) {
+        # A name is written with blanks or with "_", and "miles per hour" with or
+        # without the plural.
+        var name[4104];
+        memcpy(&name, word, n + 1);
+        i = 0;
+        while (i < n) { if (load8(&name + i) == 32) { store8(&name + i, 95); } i = i + 1; }
+        u = _abacus_by_word(&name);
+        if (u == 0) { u = _abacus_singular(&name, n); }
+        if (u == 0) {
+            i = _abacus_per(&name, n);
+            if (i > 0) {
+                memcpy(&name + i, &name + i + 1, n - i);
+                u = _abacus_by_word(&name);
+                if (u == 0) { u = _abacus_singular(&name, n - 1); }
+            }
+        }
+        if (u != 0) { is_word = 0; }
+    }
+    if (u == 0 || (is_scale > 0 && abacus_unit_category(u) != ABACUS_TEMPERATURE)) {
+        return abacus_fail_about(f, ABACUS_ERR_UNKNOWN_UNIT, "Unknown unit: ", text, "");
+    }
+    if (is_word == 1 || _abacus_is_safe(word, n, abacus_unit_symbol(u)) == 1) { return u; }
+
+    abacus_fail_about(f, ABACUS_ERR_OTHER_UNIT, "Unknown unit: ", word, " (");
+    _abacus_say(f, abacus_unit_symbol(u));
+    _abacus_say(f, " is ");
+    _abacus_say_name(f, abacus_unit_name(u));
+    _abacus_say(f, ")");
+    return 0;
+}
+
+# The unit named by the n bytes at `name` without their final s.
+fn _abacus_singular(name, n) {
+    if (n < 2 || _abacus_low(load8(name + n - 1)) != 115) { return 0; }
+    var s = load8(name + n - 1);
+    store8(name + n - 1, 0);
+    var u = _abacus_by_word(name);
+    store8(name + n - 1, s);
+    return u;
+}
+
+# Where the s of "s_per_" is in the n bytes at `name`, or 0.
+fn _abacus_per(name, n) {
+    var i = 1;
+    while (i + 6 <= n) {
+        if (_abacus_same_n(name + i, "s_per_", 6)) { return i; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# A unit's name with blanks for its underscores.
+fn _abacus_say_name(f, name) {
+    var c[2];
+    store8(&c + 1, 0);
+    while (load8(name) != 0) {
+        store8(&c, load8(name));
+        if (load8(name) == 95) { store8(&c, 32); }
+        _abacus_say(f, &c);
+        name = name + 1;
+    }
+    return 0;
+}
+
+fn _abacus_is_one_of(p, n, list) {
+    var i = 0;
+    while (load8(list + i) != 0) {
+        var k = 0;
+        while (k < n && load8(list + i + k) == load8(p + k)) { k = k + 1; }
+        if (k == n && load8(list + i + k) == 32) { return 1; }
+        while (load8(list + i) != 32) { i = i + 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Whether the n bytes at `typed` may be read as the unit with this symbol. They may if they
+# are a name of it, but not if a fold of the case or a dropped "s" made another symbol of
+# them.
+fn _abacus_is_safe(typed, n, symbol) {
+    var len = strlen(symbol);
+    if (n != len || _abacus_same_n(typed, symbol, n) == 0) {
+        if (n != len + 1 || _abacus_low(load8(typed + n - 1)) != 115) { return 1; }
+        if (_abacus_same_n(typed, symbol, n - 1) == 0) { return 1; }
+        # ms and ns are times, Pas is a viscosity.
+        if (len == 1 || streq(symbol, "Pa") == 1) { return 0; }
+        n = n - 1;
+    }
+    if (memeq(typed, symbol, n) == 1) { return 1; }
+    var small = 1;
+    var i = 0;
+    while (i < n) { if (load8(typed + i) != _abacus_low(load8(typed + i))) { small = 0; } i = i + 1; }
+    # Careless, unless it is another unit: bits, millihertz, milliwatts, pico.
+    if (small == 1) { return _abacus_is_one_of(typed, n, "b kb mb gb tb pb mhz mw p ") == 0; }
+    # Capitals, where megametres and megagrams are Mm and Mg
+    if (_abacus_is_one_of(typed, n, "MM MG ") == 1) { return 1; }
+    # M is not m, and Kb are bits.
+    if (_abacus_is_one_of(symbol, len, "m mm mg mL mW MW MHz MB mPa·s ") == 1 && load8(typed) != load8(symbol)) {
+        return 0;
+    }
+    if (load8(symbol + len - 1) == 66 && load8(typed + n - 1) == 98) { return 0; }
+    return len != 1 && _abacus_is_one_of(typed, n, "Cal Kn ") == 0;
+}
+
+# ---- conversion ----
+
+# A conversion on its way through the passes: { decimal, from, to }, the decimal as
+# abacus_number writes it.
+enum AbacusJob { _ABJ_TEXT = 0; _ABJ_FROM = 8; _ABJ_TO = 16; }
+
+fn _abacus_factor(c, u) {
+    return _xr_div(c, _abacus_decimal(c, load64(u + _ABU_NUM)), _abacus_decimal(c, load64(u + _ABU_DEN)));
+}
+fn _abacus_offset(c, u) {
+    if (load64(u + _ABU_OFFSET) == 0) { return _xr_int(c, 0); }
+    return _abacus_decimal(c, load64(u + _ABU_OFFSET));
+}
+
+# The result of a conversion as an exact number or inside its bound, or 0 with the fault
+# set or the pass to be made again.
+fn _abacus_convert_step(ev, c, f, job) {
+    var x = _abacus_decimal(c, load64(job + _ABJ_TEXT));
+    var from = load64(job + _ABJ_FROM);
+    var to = load64(job + _ABJ_TO);
+    var category = abacus_unit_category(from);
+    var inverse = load64(from + _ABU_KIND) == _ABU_INVERSE || load64(to + _ABU_KIND) == _ABU_INVERSE;
+    if (category == ABACUS_FUEL_ECONOMY) {
+        var s = _xr_sign(c, x);
+        if (load64(c + _XC_CODE) == 0 && (s < 0 || (s == 0 && inverse))) {
+            return abacus_fail(f, ABACUS_ERR_NOT_POSITIVE);
+        }
+    }
+    var v = x;
+    if (category == ABACUS_TEMPERATURE) {
+        v = _xr_mul(c, _xr_add(c, x, _abacus_offset(c, from)), _abacus_factor(c, from));
+        var side = _xr_cmp(c, v, _abacus_decimal(c, "-273.15"));
+        if (load64(c + _XC_CODE) == 0 && side < 0) { return abacus_fail(f, ABACUS_ERR_ABSOLUTE_ZERO); }
+        v = _xr_sub(c, _xr_div(c, v, _abacus_factor(c, to)), _abacus_offset(c, to));
+    } elif (from != to) {
+        if (load64(from + _ABU_KIND) == _ABU_INVERSE) { v = _xr_div(c, _abacus_factor(c, from), x); }
+        else { v = _xr_mul(c, x, _abacus_factor(c, from)); }
+        if (load64(to + _ABU_KIND) == _ABU_INVERSE) { v = _xr_div(c, _abacus_factor(c, to), v); }
+        else { v = _xr_div(c, v, _abacus_factor(c, to)); }
+        # Between two angles in parts of a turn, pi cancels.
+        var pi = (load64(from + _ABU_KIND) == _ABU_PI) - (load64(to + _ABU_KIND) == _ABU_PI);
+        if (pi > 0) { v = _xr_mul(c, v, _xr_pi(c)); }
+        if (pi < 0) { v = _xr_div(c, v, _xr_pi(c)); }
+    }
+    v = _ex_end(ev, v, 0, 0);
+    if (v == 0) { return _abacus_stop(ev, f, 0); }
+    return v;
+}
+
+# The f64 nearest to `decimal`, a text of abacus_number, in the unit `to`, or 0 with the
+# fault set.
+fn abacus_convert_value(ev, f, decimal, from, to): f64 {
+    var job: i64[3];
+    job[0] = decimal;
+    job[1] = from;
+    job[2] = to;
+    var c = _eval_real(ev);
+    if (c == 0) { abacus_fail(f, ABACUS_ERR_MEMORY); return 0.0; }
+    _xr_begin(c);
+    var y = _abacus_run(ev, c, f, &job);
+    if (abacus_fault_code(f) != 0) { return 0.0; }
+    if (abacus_unit_category(from) != ABACUS_TEMPERATURE && f64_eq(y, 0.0) == 1 && f64_eq(f64_parse(decimal),
+        0.0) == 0) {
+        abacus_fail(f, ABACUS_ERR_UNDERFLOW);
+        return 0.0;
+    }
+    return y;
+}
+
+# Converts `decimal` and describes the result, as in "5 km = 3.10685596118667 mi". A Str,
+# or 0 with the fault set.
+fn abacus_convert(ev, f, decimal, from_text, to_text): Str {
+    abacus_fault_clear(f);
+    var from = abacus_unit_find(f, from_text);
+    if (from == 0) { return 0; }
+    var to = abacus_unit_find(f, to_text);
+    if (to == 0) { return 0; }
+    if (abacus_unit_category(from) != abacus_unit_category(to)) {
+        _abacus_fail(f, ABACUS_ERR_INCOMPATIBLE, "Incompatible units: ");
+        _abacus_say_name(f, abacus_unit_name(from));
+        _abacus_say(f, " and ");
+        _abacus_say_name(f, abacus_unit_name(to));
+        _abacus_say(f, " are different categories");
+        return 0;
+    }
+    var y = abacus_convert_value(ev, f, decimal, from, to);
+    if (abacus_fault_code(f) != 0) { return 0; }
+    # Two numbers and two symbols of at most 8 bytes
+    var out[112];
+    var n = abacus_format_buf(f64_parse(decimal), &out);
+    n = _abacus_put(&out, n, " ");
+    n = _abacus_put(&out, n, abacus_unit_shown(from));
+    n = _abacus_put(&out, n, " = ");
+    n = n + abacus_format_buf(y, &out + n);
+    n = _abacus_put(&out, n, " ");
+    n = _abacus_put(&out, n, abacus_unit_shown(to));
+    return str_from_buf(&out, n);
+}
+
+fn _abacus_put(out, n, text) {
+    var k = strlen(text);
+    memcpy(out + n, text, k);
+    return n + k;
+}

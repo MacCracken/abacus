@@ -1,0 +1,236 @@
+# history.cyr — the most recent calculations, oldest first, saved after every change.
+#
+# The file is that of abacus 2026.12.26: an array of {"input", "result", "timestamp"}, the
+# time in RFC 3339 in UTC.
+
+# { input: Str, result: Str, seconds since 1970, nanoseconds }
+enum AbacusEntryLayout { _ABE_INPUT = 0; _ABE_RESULT = 8; _ABE_SECS = 16; _ABE_NANOS = 24; _ABE_SIZE = 32; }
+
+fn abacus_entry_input(e): Str { return load64(e + _ABE_INPUT); }
+fn abacus_entry_result(e): Str { return load64(e + _ABE_RESULT); }
+fn abacus_entry_secs(e) { return load64(e + _ABE_SECS); }
+
+# { the entries, how many of them, the most there may be, the file's path or 0, the error
+#   number of the last save or 0, an allocator for what a save or a load needs }
+struct AbacusHistory { entries; count; max; path; save_error; scratch; }
+
+# A history that is not saved, or 0 when the allocator refuses it.
+fn abacus_history_new(max) {
+    var h = alloc(sizeof(AbacusHistory));
+    if (h == 0) { return 0; }
+    store64(h, alloc((max + 1) * 8));
+    store64(h + 8, 0);
+    store64(h + 16, max);
+    store64(h + 24, 0);
+    store64(h + 32, 0);
+    store64(h + 40, arena_allocator_growable(65536));
+    if (load64(h) == 0 || load64(h + 40) == 0) { return 0; }
+    return h;
+}
+fn abacus_history_count(h) { return load64(h + 8); }
+fn abacus_history_at(h, i) { return load64(load64(h) + 8 * i); }
+
+# Why the file does not have the latest change: an error number for abacus_file_error, or 0.
+fn abacus_history_save_error(h) { return load64(h + 32); }
+
+# The history in `dir`, which may be 0. A file that is none is set aside as
+# history.json.broken; one that cannot be read is left alone and not written.
+fn abacus_history_load(dir, max) {
+    var h = abacus_history_new(max);
+    if (h == 0 || dir == 0) { return h; }
+    var path = _abacus_join(dir, "history.json");
+    if (path == 0) { return h; }
+    var a = load64(h + 40);
+    reset_via(a);
+    var len = 0;
+    var text = abacus_file_read(a, path, &len);
+    if (text == 0 && len < 0) {
+        _abacus_warn("history will not be saved, ", path, len);
+        return h;
+    }
+    var removed = 0;
+    if (text != 0) {
+        removed = _abacus_history_fill(h, a, text, len);
+        if (removed < 0) {
+            _abacus_warn("setting aside, for it is no history: ", path, 0);
+            var aside = _abacus_join(dir, "history.json.broken");
+            var r = 0 - 12;
+            if (aside != 0) { r = file_rename(path, aside); }
+            if (r < 0) {
+                _abacus_warn("history will not be saved, ", path, r);
+                return h;
+            }
+        }
+    }
+    store64(h + 24, path);
+    # Who keeps no history has none in the file either. Any other limit takes effect with
+    # the next entry: it may be the default for one that is broken.
+    if (removed > 0 && max == 0) { _abacus_history_save(h); }
+    return h;
+}
+
+# Takes the newest entries of the file's text: how many were left out, or -1 with none
+# taken when it is no history.
+fn _abacus_history_fill(h, a, text, len) {
+    var ps[48];
+    var v = bayan_json_v_parse_ctx_a(a, &ps, text, len);
+    if (bayan_json_v_is_arr(v) == false) { return 0 - 1; }
+    var n = bayan_json_v_arr_len(v);
+    var fits = 0;
+    var i = 0;
+    var secs = 0;
+    var nanos = 0;
+    while (i < n) {
+        var k = _abacus_history_read(bayan_json_v_arr_get(v, i), &secs, &nanos);
+        if (k < 0) { return 0 - 1; }
+        fits = fits + k;
+        i = i + 1;
+    }
+    # None that abacus cannot have written, and of the others the newest
+    var skip = fits - load64(h + 16);
+    i = 0;
+    while (i < n) {
+        var item = bayan_json_v_arr_get(v, i);
+        if (_abacus_history_read(item, &secs, &nanos) == 1) {
+            if (skip > 0) { skip = skip - 1; }
+            else {
+                var input: Str = bayan_json_v_str(bayan_json_v_obj_get_by_cstr(item, "input"));
+                var result: Str = bayan_json_v_str(bayan_json_v_obj_get_by_cstr(item, "result"));
+                _abacus_history_add(h, input, result, secs, nanos);
+            }
+        }
+        i = i + 1;
+    }
+    return n - load64(h + 8);
+}
+
+# Reads one entry's time: 1, 0 if a text of it is longer than any that is written, or -1 if
+# it is no entry.
+fn _abacus_history_read(item, secs, nanos) {
+    if (bayan_json_v_is_obj(item) == false) { return 0 - 1; }
+    var input = bayan_json_v_str(bayan_json_v_obj_get_by_cstr(item, "input"));
+    var result = bayan_json_v_str(bayan_json_v_obj_get_by_cstr(item, "result"));
+    var time = bayan_json_v_str(bayan_json_v_obj_get_by_cstr(item, "timestamp"));
+    if (input == 0 || result == 0 || time == 0) { return 0 - 1; }
+    if (rfc3339_parse(str_data(time), str_len(time), secs, nanos) == 0) { return 0 - 1; }
+    return str_len(input) <= ABACUS_MAX_INPUT && str_len(result) <= ABACUS_MAX_INPUT;
+}
+
+fn _abacus_history_add(h, input: Str, result: Str, secs, nanos) {
+    var e = alloc(_ABE_SIZE);
+    if (e == 0) { return 0; }
+    store64(e + _ABE_INPUT, str_clone(input));
+    store64(e + _ABE_RESULT, str_clone(result));
+    store64(e + _ABE_SECS, secs);
+    store64(e + _ABE_NANOS, nanos);
+    if (load64(e + _ABE_INPUT) == 0 || load64(e + _ABE_RESULT) == 0) { return 0; }
+    var n = load64(h + 8);
+    store64(load64(h) + 8 * n, e);
+    store64(h + 8, n + 1);
+    return 1;
+}
+
+# Adds an entry with the time of now, unless it only repeats the latest one.
+fn abacus_history_push(h, input: Str, result: Str) {
+    var n = load64(h + 8);
+    var max = load64(h + 16);
+    if (n > 0) {
+        var last = abacus_history_at(h, n - 1);
+        if (str_eq(abacus_entry_input(last), input) == 1 && str_eq(abacus_entry_result(last), result) == 1) {
+            return 0;
+        }
+    }
+    if (max > 0 && str_len(input) <= ABACUS_MAX_INPUT && str_len(result) <= ABACUS_MAX_INPUT) {
+        var now = clock_epoch_ns();
+        if (_abacus_history_add(h, input, result, now / 1000000000, now % 1000000000) == 1 && n + 1 > max) {
+            var i = 0;
+            while (i < max) { store64(load64(h) + 8 * i, abacus_history_at(h, i + 1)); i = i + 1; }
+            store64(h + 8, max);
+        }
+    }
+    return _abacus_history_save(h);
+}
+
+fn abacus_history_clear(h) {
+    store64(h + 8, 0);
+    return _abacus_history_save(h);
+}
+
+fn _abacus_history_save(h) {
+    var path = load64(h + 24);
+    if (path == 0) { return 0; }
+    var a = load64(h + 40);
+    reset_via(a);
+    var sb = str_builder_new_a(a);
+    var r = 0 - 12;
+    if (sb != 0) {
+        str_builder_putc(sb, 91);
+        var i = 0;
+        while (i < load64(h + 8)) {
+            var e = abacus_history_at(h, i);
+            if (i > 0) { str_builder_putc(sb, 44); }
+            str_builder_add_cstr(sb, "{\"input\":");
+            str_builder_add_json_str(sb, abacus_entry_input(e));
+            str_builder_add_cstr(sb, ",\"result\":");
+            str_builder_add_json_str(sb, abacus_entry_result(e));
+            str_builder_add_cstr(sb, ",\"timestamp\":\"");
+            var nanos = load64(e + _ABE_NANOS);
+            var digits = 0;
+            if (nanos > 0) {
+                digits = 9;
+                while (nanos % 10 == 0) { nanos = nanos / 10; digits = digits - 1; }
+            }
+            rfc3339_fmt(sb, load64(e + _ABE_SECS), load64(e + _ABE_NANOS), digits);
+            str_builder_add_cstr(sb, "\"}");
+            i = i + 1;
+        }
+        str_builder_putc(sb, 93);
+        var text = str_builder_build_a(a, sb);
+        if (text != 0) { r = abacus_file_write(path, str_data(text), str_len(text)); }
+    }
+    store64(h + 32, r);
+    if (r < 0) { _abacus_warn("could not save ", path, r); }
+    return r;
+}
+
+# ---- the times that are shown, in a zone of tz_load, where 0 is UTC ----
+
+# "2026-12-25" at buf, 24 bytes. Its length.
+fn abacus_entry_date(tz, e, buf) {
+    var d: i64[6];
+    tz_date_at(tz, abacus_entry_secs(e), &d);
+    var n = 0;
+    var y = 1000;
+    while (y > d[0] && y > 1) { store8(buf + n, 48); n = n + 1; y = y / 10; }
+    n = n + _abacus_format_int(d[0], buf + n);
+    store8(buf + n, 45);
+    n = _abacus_two_digits(d[1], buf, n + 1);
+    store8(buf + n, 45);
+    n = _abacus_two_digits(d[2], buf, n + 1);
+    store8(buf + n, 0);
+    return n;
+}
+
+# "17:30" at buf, 8 bytes. Its length.
+fn abacus_entry_clock(tz, e, buf) {
+    var d: i64[6];
+    tz_date_at(tz, abacus_entry_secs(e), &d);
+    var n = _abacus_two_digits(d[3], buf, 0);
+    store8(buf + n, 58);
+    n = _abacus_two_digits(d[4], buf, n + 1);
+    store8(buf + n, 0);
+    return n;
+}
+
+fn _abacus_two_digits(x, buf, n) {
+    store8(buf + n, 48 + x / 10 % 10);
+    store8(buf + n + 1, 48 + x % 10);
+    return n + 2;
+}
+
+# What the times are. In a zone that could not be found out they are not those of the clock
+# at the wall.
+fn abacus_time_name(tz) {
+    if (tz == 0) { return "UTC"; }
+    return "Time";
+}

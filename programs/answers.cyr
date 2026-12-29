@@ -1,0 +1,102 @@
+# answers.cyr — one line of text in, one line out: "<text>\t<answer>\t<bits>", where the bits
+# are those of the f64 before it is written out, or "-". The way in for scripts/oracle.
+# The variables x = 2.5 and n = 3 are set. A line that begins with "plot " is a plot from
+# -10 to 10, answered by its number of runs, its number of points and a hash of their bits.
+include "src/lib.cyr"
+
+fn put_hex(sb, x) {
+    var i = 60;
+    while (i >= 0) {
+        var d = (x >> i) & 15;
+        if (d < 10) { str_builder_putc(sb, 48 + d); } else { str_builder_putc(sb, 87 + d); }
+        i = i - 4;
+    }
+    return 0;
+}
+
+fn answer(app, f, text, sb) {
+    var ev = abacus_app_get(app, ABACUS_APP_ENGINE);
+    if (strlen(text) > 5 && memeq(text, "plot ", 5) == 1) {
+        var p = abacus_app_get(app, ABACUS_APP_PLOT);
+        if (abacus_plot_update(p, ev, f, text + 5) == 0) { return 0; }
+        var hash = 0xCBF29CE484222325;                # FNV-1a over whole words
+        var i = 0;
+        while (i < abacus_plot_points(p)) {
+            hash = (hash ^ abacus_plot_x(p, i)) * 0x100000001B3;
+            hash = (hash ^ abacus_plot_y(p, i)) * 0x100000001B3;
+            i = i + 1;
+        }
+        str_builder_add_int(sb, abacus_plot_runs(p));
+        str_builder_putc(sb, 32);
+        str_builder_add_int(sb, abacus_plot_points(p));
+        str_builder_putc(sb, 9);
+        put_hex(sb, hash);
+        return 1;
+    }
+    var q = abacus_app_get(app, ABACUS_APP_QUERY);
+    if (abacus_parse(f, text, q) == 0) { return 0; }
+    var x = 0;
+    if (abacus_query_kind(q) == ABACUS_CONVERSION) {
+        var from = abacus_unit_find(f, abacus_query_from(q));
+        if (from == 0) { return 0; }
+        var to = abacus_unit_find(f, abacus_query_to(q));
+        if (to == 0) { return 0; }
+        if (abacus_unit_category(from) == abacus_unit_category(to)) {
+            x = abacus_convert_value(ev, f, abacus_query_number(q), from, to);
+            if (abacus_fault_code(f) != 0) { return 0; }
+        }
+    }
+    if (abacus_query_kind(q) == ABACUS_CALCULATION) {
+        x = abacus_eval(ev, f, abacus_query_expr(q));
+        if (abacus_fault_code(f) != 0) { return 0; }
+    }
+    var text_of = abacus_app_answer(app, text, f);
+    if (text_of == 0) { return 0; }
+    str_builder_add(sb, text_of);
+    str_builder_putc(sb, 9);
+    put_hex(sb, x);
+    return 1;
+}
+
+fn main() {
+    alloc_init();
+    var app = abacus_app_new(abacus_config_default(), abacus_history_new(0));
+    var f = abacus_fault_new();
+    if (app == 0 || f == 0) { return 1; }
+    abacus_assign(abacus_app_get(app, ABACUS_APP_ENGINE), f, "x", 2.5);
+    abacus_assign(abacus_app_get(app, ABACUS_APP_ENGINE), f, "n", 3.0);
+    var room = 32 * 1024 * 1024;
+    var buf = alloc(room);
+    if (buf == 0) { return 1; }
+    var n = 0;
+    loop {
+        var got = sys_read(0, buf + n, room - 1 - n);
+        if (got <= 0) { break; }
+        n = n + got;
+    }
+    store8(buf + n, 0);
+    var a = arena_allocator_growable(65536);
+    var i = 0;
+    while (i < n) {
+        var end = i;
+        while (end < n && load8(buf + end) != 10) { end = end + 1; }
+        store8(buf + end, 0);
+        reset_via(a);
+        var sb = str_builder_new_a(a);
+        str_builder_add_cstr(sb, buf + i);
+        str_builder_putc(sb, 9);
+        abacus_fault_clear(f);
+        if (answer(app, f, buf + i, sb) == 0) {
+            str_builder_add_cstr(sb, "ERR ");
+            str_builder_add_cstr(sb, abacus_fault_text(f));
+            str_builder_add_cstr(sb, "\t-");
+        }
+        str_builder_putc(sb, 10);
+        var line = str_builder_build_a(a, sb);
+        file_write(1, str_data(line), str_len(line));
+        i = end + 1;
+    }
+    return 0;
+}
+var r = main();
+sys_exit_group(r);

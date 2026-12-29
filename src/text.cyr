@@ -1,0 +1,46 @@
+# text.cyr — words and blanks in UTF-8 text.
+
+# Whether two C strings are the same word, the case of ASCII letters aside.
+fn _abacus_same_word(a, b) {
+    var n = strlen(b);
+    return strlen(a) == n && _abacus_same_n(a, b, n);
+}
+
+# Whether the first n bytes of a and b are the same, the case of ASCII letters aside. Both
+# have to be that long.
+fn _abacus_same_n(a, b, n) {
+    var i = 0;
+    while (i < n) {
+        if (_abacus_low(load8(a + i)) != _abacus_low(load8(b + i))) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn _abacus_low(c) {
+    if (c >= 65 && c <= 90) { return c + 32; }
+    return c;
+}
+
+fn _abacus_is_letter(c) { return _abacus_low(c) >= 97 && _abacus_low(c) <= 122; }
+
+# The bytes of the blank that the n bytes at p begin with, 0 for none: Unicode's
+# White_Space (PropList.txt), so that a pasted no-break space parts words as well.
+fn _abacus_blank(p, n) {
+    if (n < 1) { return 0; }
+    var c = load8(p);
+    if (c == 32 || (c >= 9 && c <= 13)) { return 1; }
+    if (n < 2) { return 0; }
+    var d = load8(p + 1);
+    if (c == 0xC2 && (d == 0x85 || d == 0xA0)) { return 2; }
+    if (n < 3) { return 0; }
+    var e = load8(p + 2);
+    if (c == 0xE1 && d == 0x9A && e == 0x80) { return 3; }           # U+1680
+    if (c == 0xE2 && d == 0x80) {
+        if (e >= 0x80 && e <= 0x8A) { return 3; }                    # U+2000 to U+200A
+        if (e == 0xA8 || e == 0xA9 || e == 0xAF) { return 3; }       # U+2028, U+2029, U+202F
+    }
+    if (c == 0xE2 && d == 0x81 && e == 0x9F) { return 3; }           # U+205F
+    if (c == 0xE3 && d == 0x80 && e == 0x80) { return 3; }           # U+3000
+    return 0;
+}

@@ -1,0 +1,198 @@
+include "tests/support.cyr"
+
+var T_P = 0;
+
+fn sampled(text) {
+    var ok = abacus_plot_sample(T_P, T_EV, T_F, text, ABACUS_HOME_LOW, ABACUS_HOME_HIGH);
+    assert_eq(ok, 1, text);
+    return ok;
+}
+fn runs(text, want) { sampled(text); return assert_eq(abacus_plot_runs(T_P), want, text); }
+fn is_error(text, code) {
+    assert_eq(abacus_plot_sample(T_P, T_EV, T_F, text, ABACUS_HOME_LOW, ABACUS_HOME_HIGH), 0, text);
+    return assert_eq(abacus_fault_code(T_F), code, text);
+}
+# f(x) at the sample x, or NaN
+fn y_at(x: f64): f64 {
+    var i = 0;
+    while (i < abacus_plot_points(T_P)) {
+        if (f64_eq(abacus_plot_x(T_P, i), x) == 1) { return abacus_plot_y(T_P, i); }
+        i = i + 1;
+    }
+    return 0x7FF8000000000000;
+}
+fn highest(): f64 {
+    var h: f64 = 0.0;
+    var i = 0;
+    while (i < abacus_plot_points(T_P)) { h = f64_max(h, abacus_plot_y(T_P, i)); i = i + 1; }
+    return h;
+}
+fn between(x: f64, low: f64, high: f64, what) { return assert(f64_ge(x, low) == 1 && f64_le(x, high) == 1, what); }
+
+fn t_graphs() {
+    runs("x * 2", 1);
+    var last = abacus_plot_points(T_P) - 1;
+    assert_eq(abacus_plot_x(T_P, 0), -10.0, "the first x");
+    assert_eq(abacus_plot_y(T_P, 0), -20.0, "the first y");
+    assert_eq(abacus_plot_x(T_P, last), 10.0, "the last x");
+    assert_eq(abacus_plot_y(T_P, last), 20.0, "the last y");
+    # Continuous functions are not cut.
+    runs("5", 1); runs("sin(x)", 1); runs("sin(20x)", 1); runs("x^3 - 1000x", 1); runs("1e6 * x + 1", 1); runs("atan(50x)", 1);
+    runs("abs(x)", 1); runs("exp(x^2)", 1); runs("10x + 1e-9 sin(x)", 1); runs("atan(1e5 * x + 100)", 1); runs("sin(exp(x / 2))", 1);
+    runs("x^2 + 5 sin(199x) + 199", 1); runs("x^20", 1); runs("sin(x^2)", 1); runs("abs(x)^0.5", 1); runs("atan(1000(x - 0.01))", 1);
+    runs("1e16 + x", 1);
+    # Nor are waves that the samples are too few to follow.
+    runs("sin(9x)", 1); runs("cos(63x)", 1); runs("sin(126x)", 1); runs("cos(314x)", 1); runs("sin(399x)", 1);
+    # Poles and jumps cut.
+    runs("1/x", 2); runs("1/(x - 0.01)", 2); runs("1/(x - 0.01) + 1000", 2); runs("sign(x - 0.01)", 2); runs("2 + sign(x - 0.01)", 2);
+    runs("tan(x)", 7); runs("tan(x) + 1000", 7); runs("1/(x - 0.3)", 2); runs("10x + tan(x)", 7); runs("1/(x - pi) + 10x", 2);
+    runs("x^2 + 1/(x - pi^2)", 2); runs("floor(x + 0.013)", 21);
+    # x is 0.3 there, and not the f64 below it.
+    sampled("floor(10x)");
+    assert_eq(y_at(0.3), 3.0, "floor(10x) at 0.3");
+    # A range without values is left out up to its edge.
+    runs("sqrt(x^2 - 2)", 2);
+    between(abacus_plot_x(T_P, abacus_plot_run(T_P, 1)), 1.4142135623730951, 1.4152135623730951, "the edge at sqrt(2)");
+    return 0;
+}
+
+# x! is gamma(x + 1) between the whole numbers, with a pole at every negative one; through
+# 2026.12.26 it was eleven points.
+fn t_factorials() {
+    sampled("x!");
+    assert_eq(abacus_plot_runs(T_P), 10, "x! has nine poles from -10 to 0");
+    assert_eq(y_at(5.0), 120.0, "5!");
+    assert_eq(y_at(0.5), 0x3FEC5BF891B4EF6B, "0.5!");
+    return 0;
+}
+
+fn t_waves_and_bounds() {
+    # The grid is 0.05, where these are all zero.
+    sampled("sin(20 pi * x)"); between(highest(), 0.9, 1.0, "sin(20 pi x)");
+    sampled("sin(100 pi * x)"); between(highest(), 0.9, 1.0, "sin(100 pi x)");
+    sampled("sin(1e9 x)"); assert_lte(abacus_plot_points(T_P), 8000, "samples");
+    sampled("tan(1000x)"); assert_lte(abacus_plot_points(T_P), 8000, "samples");
+    sampled("x % 0.01"); assert_lte(abacus_plot_points(T_P), 8000, "samples");
+    sampled("isprime(floor(1e5 abs(x)))"); assert_lte(abacus_plot_points(T_P), 8000, "samples");
+    return 0;
+}
+
+fn t_errors_and_variables() {
+    is_error("sqrt(-1)", ABACUS_ERR_UNDEFINED);
+    is_error("y", ABACUS_ERR_UNKNOWN_VAR);
+    is_error("sin(", ABACUS_ERR_INVALID);
+    is_error("", ABACUS_ERR_INVALID);
+    is_error("1e400 + x", ABACUS_ERR_OVERFLOW);
+    is_error("totient(9007199254740881) + x", ABACUS_ERR_TOO_EXPENSIVE);
+    is_error("floor(sin(x)^2 + cos(x)^2)", ABACUS_ERR_TOO_EXPENSIVE);
+    is_error(t_repeat("choose(1000, 500)+", 200, "x"), ABACUS_ERR_TOO_EXPENSIVE);
+    assert_eq(map_has(eval_vars(T_EV), "x"), 0, "no x is left behind");
+    # Other variables are seen, and x is given back.
+    abacus_assign(T_EV, T_F, "a", 3.0);
+    abacus_assign(T_EV, T_F, "x", 99.0);
+    sampled("a * x");
+    assert_eq(y_at(10.0), 30.0, "a * x at 10");
+    t_value("x", "99");
+    return 0;
+}
+
+fn grid(low: f64, high: f64) {
+    assert_eq(abacus_plot_sample(T_P, T_EV, T_F, "x", low, high), 1, "a grid");
+    var n = abacus_plot_points(T_P);
+    assert(f64_le(abacus_plot_x(T_P, 0), low) == 1 && f64_ge(abacus_plot_x(T_P, n - 1), high) == 1, "the grid covers the range");
+    assert(n >= 150 && n <= 804, "the grid has about 400 parts");
+    var i = 1;
+    var in_order = 1;
+    while (i < n) { if (f64_gt(abacus_plot_x(T_P, i), abacus_plot_x(T_P, i - 1)) == 0) { in_order = 0; } i = i + 1; }
+    return assert_eq(in_order, 1, "the grid is in order");
+}
+
+fn t_grids() {
+    grid(-10.0, 10.0);
+    grid(-0.37, 0.911);
+    grid(1000000.0, 1000003.0);
+    grid(-3000000000.0, 7000000000000.0);
+    grid(0.0, 0.0000001);
+    grid(f64_parse("1e-300"), f64_parse("2e-300"));
+    grid(-9.7, 10.3);
+    assert_eq(y_at(3.0), 3.0, "whole numbers are on it");
+    assert_eq(y_at(0.3), 0.3, "and round ones, each the nearest f64");
+    assert_eq(abacus_plot_can_show(f64_parse("1e16"), f64_parse("10000000000000002")), 0, "too narrow");
+    assert_eq(abacus_plot_can_show(f64_parse("-1e301"), 1.0), 0, "too wide");
+    return 0;
+}
+
+fn range(text) { return assert_eq(abacus_plot_update(T_P, T_EV, T_F, text), 1, text); }
+
+fn t_poles_do_not_flatten_the_rest() {
+    range("tan(x)");
+    between(abacus_plot_y_low(T_P), -60.0, -5.0, "tan, low");
+    between(abacus_plot_y_high(T_P), 5.0, 60.0, "tan, high");
+    range("1/(x - 0.01)^2");
+    between(abacus_plot_y_low(T_P), -100.0, 0.1, "a pole that goes up on both sides, low");
+    between(abacus_plot_y_high(T_P), 1.0, 100.0, "a pole that goes up on both sides, high");
+    range("sin(100 pi * x)");
+    between(abacus_plot_y_high(T_P), 0.9, 1.2, "a wave");
+    range("exp(x)");
+    between(abacus_plot_y_high(T_P), 22026.0, 30000.0, "all of exp");
+    range("floor(x)");
+    between(abacus_plot_y_low(T_P), -12.0, -10.0, "all of floor, low");
+    between(abacus_plot_y_high(T_P), 10.0, 12.0, "all of floor, high");
+    range("0");
+    assert_eq(abacus_plot_y_low(T_P), -1.0, "a line at 0");
+    range("6e23");
+    assert(f64_gt(abacus_plot_y_high(T_P), abacus_plot_y_low(T_P)) == 1, "a large constant has a height");
+    assert_eq(abacus_plot_update(T_P, T_EV, T_F, "  "), 0, "a blank text");
+    assert_eq(abacus_fault_code(T_F), ABACUS_OK, "is no error");
+    assert_eq(abacus_plot_is_shown(T_P), 0, "and shows nothing");
+    return 0;
+}
+
+fn t_a_view_that_is_too_slow_keeps_the_graph() {
+    range("totient(floor(abs(x)) + 1)");
+    var n = abacus_plot_points(T_P);
+    assert_eq(abacus_plot_show(T_P, T_EV, T_F, "totient(floor(x) + 9e15) + totient(floor(x) + 8e15)", 0.0, 1000.0), 0, "too slow");
+    assert_eq(abacus_plot_points(T_P), n, "the graph stays");
+    assert_eq(abacus_plot_show(T_P, T_EV, T_F, "sqrt(0 - x)", 1.0, 2.0), 0, "no value in view");
+    assert_eq(abacus_plot_points(T_P), 0, "and no graph");
+    return 0;
+}
+
+fn label(value, step, largest, want) {
+    var buf[48];
+    abacus_axis_label(f64_parse(value), f64_parse(step), f64_parse(largest), &buf);
+    return t_same(&buf, want, want);
+}
+
+fn t_axes() {
+    label("0", "1", "10", "0");
+    label("-5", "5", "10", "-5");
+    label("0.25", "0.05", "1", "0.25");
+    label("0.30000000000000004", "0.1", "1", "0.3");
+    label("1500", "500", "2000", "1500");
+    label("2.5e43", "5e42", "3e43", "2.5e43");
+    label("1e20", "1e20", "1e20", "1e20");
+    label("2e-7", "1e-7", "5e-7", "2e-7");
+    var g: i64[3];
+    assert_eq(abacus_grid_lines(-10.0, 10.0, 556.0, 72.0, &g), 5, "lines of the x axis");
+    assert_eq(g[0] * g[1], -10, "the first of them");
+    assert_eq(abacus_grid_line(g[0] + 1, g[1], g[2]), -5.0, "and the next");
+    assert_eq(abacus_grid_lines(1.0, 1.0, 100.0, 72.0, &g), 0, "no height, no lines");
+    return 0;
+}
+
+fn main() {
+    t_init();
+    T_P = abacus_plot_new();
+    t_graphs();
+    t_factorials();
+    t_waves_and_bounds();
+    t_errors_and_variables();
+    t_grids();
+    t_poles_do_not_flatten_the_rest();
+    t_a_view_that_is_too_slow_keeps_the_graph();
+    t_axes();
+    return t_end();
+}
+var r = main();
+sys_exit_group(r);
