@@ -2,10 +2,10 @@
 
 ## After 1.1.0
 
-- **Try it on AGNOS itself, and on a Wayland desktop with a screen.** So far it has run in the Linux build of aethersafha
-  0.18.6, in QEMU with a real keyboard's keys, and against libwayland-server.
+- **Try it on hardware with AGNOS, and on a Wayland desktop with a screen.** So far it has run on AGNOS in QEMU
+  ([what was tried](desktop-gaps.md#run-on-agnos-on-2026-12-28)) and against libwayland-server.
 - One line in aethersafha's launcher, one in agnos's `stage-tools.sh`, and the recipe in zugot, which still builds the Rust
-  version. They need the release.
+  version.
 
 ## Models that are simple on purpose, and better ones
 

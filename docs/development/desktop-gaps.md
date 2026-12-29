@@ -1,7 +1,21 @@
 # What the AGNOS desktop lacks for abacus
 
 Read from the source of each repository on 2026-12-28, at aethersafha 0.18.5, dhancha 0.13.1, setu 0.9.2, rupa 0.2.2,
-rekha 1.3.1, agnos 1.59.0. Nothing was run on AGNOS. The clipboard and what it needed came later the same day.
+rekha 1.3.1, agnos 1.59.0. The clipboard and what it needed came later the same day, and then the first run on AGNOS.
+
+## Run on AGNOS on 2026-12-28
+
+The released abacus 1.1.0 on agnos 1.59.0 with aethersafha 0.18.6, in QEMU, which has no GPU. The keys and the pointer were
+those of an emulated USB keyboard and mouse. Not run on hardware.
+
+- Calculating, the graph, the converter by its boxes, the history, and that history again after closing and starting anew. Its
+  file has the mode 0600. Text is in AGNOS's own Liberation Sans.
+- Copy and paste with another program in both directions, a result chosen with the pointer, 2,049 bytes at once, and an answer
+  that was pasted after abacus had been closed.
+- The 6,018 lines of the bit check (`scripts/gates.sh`), calculated there: the bits of x86_64 on Linux.
+- An idle abacus takes no time of the processor. aethersafha itself keeps one busy without a GPU.
+- ⚠ Maximized at 2048 × 2048, the picture is 734 × 714 in the corner of a grey window: without a GPU a program's buffer holds 2 MB,
+  and cylander keeps the shape of the window within that.
 
 ## Closed: what stood in the way of a first window
 
@@ -44,7 +58,8 @@ dhancha 0.13.1, released on 2026-12-28, has five of the six, and cylander the si
 
 ## Small, and known how
 
-- aethersafha has its launcher's entries in its source: one line for abacus in `main.cyr`, as thoth's.
+- aethersafha has its launcher's entries in its source: one line for abacus in `main.cyr`, as thoth's. Tried in a copy of 0.18.6:
+  `if (file_exists("/bin/abacus") == 1) { lnch_register("/bin/abacus", 11, "abacus"); }` lists it and starts it.
 - agnos stages programs in `scripts/burn/stage-tools.sh`: one line.
 - `zugot/marketplace/abacus.cyml` still builds the Rust version. `jalwa.cyml` is the model for a static binary.
 
