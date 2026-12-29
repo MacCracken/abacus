@@ -105,6 +105,71 @@ fn u_type(text) {
     return 0;
 }
 
+# A key while Ctrl is held; then a frame.
+fn u_ctrl(usage) {
+    u_feed(KEY, 0xE0, 1);
+    u_feed(KEY, usage, 1);
+    u_feed(KEY, usage, 0);
+    u_feed(KEY, 0xE0, 0);
+    return u_frame();
+}
+const U_A = 0x04;
+const U_C = 0x06;
+const U_V = 0x19;
+const U_X_KEY = 0x1B;
+
+# A clipboard: what is in it, or 0, and how often somebody copied.
+var U_CLIPPED = 0;
+var U_COPIES = 0;
+fn _u_copy(ctx, text, n) {
+    U_CLIPPED = alloc(n + 1);
+    memcpy(U_CLIPPED, text, n);
+    store8(U_CLIPPED + n, 0);
+    U_COPIES = U_COPIES + 1;
+    return 1;
+}
+fn u_clipped() { if (U_CLIPPED == 0) { return "(nothing)"; } return U_CLIPPED; }
+fn _u_paste(ctx) { return U_CLIPPED != 0; }
+fn u_clipboard(text) {
+    U_CLIPPED = text;
+    U_COPIES = 0;
+    return dh_clipboard_set(0, &_u_copy, &_u_paste, 0);
+}
+# Ctrl+V, and what is in the clipboard comes.
+fn u_paste() {
+    u_ctrl(U_V);
+    u_feed(DH_EV_PASTE, U_CLIPPED, strlen(U_CLIPPED));
+    return u_frame();
+}
+# The button goes down on text i at `from` of its width in %, and the pointer goes on to `to`.
+fn u_drag(i, from, to) {
+    var x = U_X[i];
+    var wide = U_WIDE[i];
+    var mid = U_MID[i];
+    U_NOW = U_NOW + 1000;
+    u_feed(POINTER_MOVE, x + wide * from / 100, mid);
+    u_feed(POINTER_BTN, 1, 1);
+    u_frame();
+    u_feed(POINTER_MOVE, x + wide * (from + to) / 200, mid);
+    u_feed(POINTER_MOVE, x + wide * to / 100, mid + 3);
+    return u_frame();
+}
+fn u_drop() { u_feed(POINTER_BTN, 1, 0); return u_frame(); }
+# How many px of a color there are in a box of the last frame.
+fn u_ink(x, y, w, h, color) {
+    var n = 0;
+    var j = y;
+    while (j < y + h) {
+        var i = x;
+        while (i < x + w) {
+            if ((load32(sd_surface_pixels(U_SDS) + 4 * (j * U_W + i)) & 0xFFFFFF) == (color & 0xFFFFFF)) { n = n + 1; }
+            i = i + 1;
+        }
+        j = j + 1;
+    }
+    return n;
+}
+
 fn u_move(x, y) { u_feed(POINTER_MOVE, x, y); return u_frame(); }
 fn u_click(x, y) {
     U_NOW = U_NOW + 1000;                                                      # not the second of a double click

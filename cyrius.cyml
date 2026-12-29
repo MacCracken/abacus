@@ -20,8 +20,8 @@ git = "https://github.com/MacCracken/abaco.git"
 tag = "2.11.0"
 modules = ["dist/abaco.cyr"]
 
-# The window's widgets, and what they are drawn and shown with: dhancha names the five others as its own needs, at these
-# tags. They are left out with --no-default-features, as in the check that every target gives the same bits: setu does
+# The window's widgets, and what they are drawn and shown with: dhancha and cylander name the others as their own needs,
+# at these tags. They are left out with --no-default-features, as in the check that every target gives the same bits: setu does
 # not compile for Windows.
 [deps.sadish]
 git = "https://github.com/MacCracken/sadish.git"
@@ -49,26 +49,33 @@ optional = true
 
 [deps.setu]
 git = "https://github.com/MacCracken/setu.git"
-tag = "0.9.2"
+tag = "0.10.0"
 modules = ["dist/setu.cyr"]
+optional = true
+
+# The clipboard of aethersafha
+[deps.takhti]
+git = "https://github.com/MacCracken/takhti.git"
+tag = "0.1.0"
+modules = ["dist/takhti.cyr"]
 optional = true
 
 [deps.dhancha]
 git = "https://github.com/MacCracken/dhancha.git"
-tag = "0.13.1"
+tag = "0.14.0"
 modules = ["dist/dhancha.cyr"]
 optional = true
 
 # The window itself, on Wayland and on aethersafha alike.
 [deps.cylander]
 git = "https://github.com/MacCracken/cylander.git"
-tag = "0.1.0"
+tag = "0.2.0"
 modules = ["dist/cylander.cyr"]
 optional = true
 
 [features]
 default = ["window"]
-window = ["sadish", "rupa", "rekha", "kashi", "setu", "dhancha", "cylander"]
+window = ["sadish", "rupa", "rekha", "kashi", "setu", "takhti", "dhancha", "cylander"]
 
 [test]
 stdlib = ["assert", "fs", "bench"]

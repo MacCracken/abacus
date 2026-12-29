@@ -2,6 +2,22 @@
 
 All notable changes to Abacus will be documented in this file.
 
+## [1.1.0] - 2026-12-28
+
+Copy and paste are back, on aethersafha and on Wayland.
+
+### Added
+- Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+A in the three fields. A text of several lines is pasted as one, with blanks between
+- A result can be chosen with the pointer, in the lists and below the question, and copied. It is chosen by whole words: the number, its unit, or both. A number that is too long for its line is copied in full
+- Ctrl+C with nothing chosen copies the answer, or the result of the entry that the keys are at, and shows what it was
+
+### Changed
+- A paste that would make an expression longer than 4096 bytes is refused as a whole, with the reason, and the field stays as it was
+- dhancha 0.14.0, cylander 0.2.0 and setu 0.10.0, and new [takhti](https://github.com/MacCracken/takhti) 0.1.0, the clipboard of aethersafha. That needs aethersafha 0.18.6; on an older one everything else works as before
+
+### Worth knowing
+- On aethersafha a copy is there after abacus has been closed. On Wayland it goes with the window, as with most programs there
+
 ## [1.0.0] - 2026-12-28
 
 Abacus in Cyrius 6.7.24: the engine first, and now the window. It is built for aethersafha, the desktop of AGNOS, and runs

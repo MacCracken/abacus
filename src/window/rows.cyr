@@ -127,16 +127,14 @@ fn aw_row_draw(row, e, clock) {
     var mid = y + h / 2;
     var lst = dh_widget_parent(row);
     if (aw_is_ruled()) { aw_fill(x, y, w, 1, dh_theme_line()); }
-    var ink = dh_theme_ink();
     var mute = dh_theme_mute();
     var is_chosen = dh_focus_get() == lst && dh_list_selected(lst) == dh_widget_userdata(row);
     if (is_chosen) {
         # The list has painted the accent below it.
-        ink = dh_theme_on_accent();
-        mute = ink;
+        mute = dh_theme_on_accent();
     } elif (aw_is_hovered(row)) {
         aw_round(x, y, w, h, aw_corner(), dh_theme_widget(), dh_theme_line(), 1);
-        mute = ink;
+        mute = dh_theme_ink();
     }
     var left = x + AW_INSET;
     var right = x + w - AW_INSET / 2;
@@ -147,9 +145,10 @@ fn aw_row_draw(row, e, clock) {
         right = right - AW_CLOCK;
     }
     # Without its exponent or unit a result is another one, so the input gives way.
-    var result = aw_short(aw_cstr(abacus_entry_result(e)));
-    result = aw_fit(AW_MONO, result, AW_BODY, right - left - 2 * AW_GAP);
-    var begins = aw_text_end(AW_MONO, result, right, mid, AW_BODY, ink);
+    var full = aw_short(aw_cstr(abacus_entry_result(e)));
+    var result = aw_fit(AW_MONO, full, AW_BODY, right - left - 2 * AW_GAP);
+    var begins = right - aw_width(AW_MONO, result, AW_BODY);
+    aw_result(lst, e, full, result, begins, mid, AW_BODY, is_chosen);
     var input = aw_fit(AW_MONO, aw_cstr(abacus_entry_input(e)), AW_BODY, begins - AW_GAP - left);
     var ends = left + aw_text(AW_MONO, input, left, mid, AW_BODY, mute);
     # What leads the eye through a wide line where no hairline does, at the foot of the texts, because between them it

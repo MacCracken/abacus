@@ -1,7 +1,7 @@
 # What the AGNOS desktop lacks for abacus
 
 Read from the source of each repository on 2026-12-28, at aethersafha 0.18.5, dhancha 0.13.1, setu 0.9.2, rupa 0.2.2,
-rekha 1.3.1, agnos 1.59.0. Nothing was run on AGNOS.
+rekha 1.3.1, agnos 1.59.0. Nothing was run on AGNOS. The clipboard and what it needed came later the same day.
 
 ## Closed: what stood in the way of a first window
 
@@ -15,13 +15,14 @@ dhancha 0.13.1, released on 2026-12-28, has five of the six, and cylander the si
 | A box to choose a unit from | `dh_combo_new` |
 | Text in more than one size, its width, an ellipsis | `dh_widget_set_text_em`, `dh_text_width`, `dh_text_fit`, `dh_widget_set_elide` |
 | A Wayland front end | [cylander](https://github.com/MacCracken/cylander): one window over Wayland and setu, for all programs. 0.1.0, released on 2026-12-28 |
+| A clipboard | [takhti](https://github.com/MacCracken/takhti) 0.1.0 over setu 0.10.0, kept by aethersafha 0.18.6; cylander 0.2.0 has it on both desktops, dhancha 0.14.0 the keys. abacus 1.1.0 |
+| Ctrl+C, X, V and A | aethersafha 0.18.6 hands these four to a program that asks for them |
 
 ## Missing, and a first window can do without
 
 | Missing | Until then | Where it belongs |
 |---|---|---|
-| **Clipboard.** None of setu's 12 messages carries one, and no Wayland client here has it either | No copy and paste. In a calculator this is missed soon | setu, aethersafha (D9), dhancha |
-| **Ctrl with a letter.** aethersafha keeps every Ctrl chord | No Ctrl+C, Ctrl+V, Ctrl+A | setu, aethersafha (SK2, SK3) |
+| **Ctrl with any other key.** aethersafha keeps those chords | No going and deleting by words, no zoom by Ctrl and the wheel | setu, aethersafha (SK2, SK3) |
 | **The desktop's theme.** A program is not told which one is set, nor that it changes | `theme` in `config.json`, as now | setu, aethersafha, dhancha |
 | **A fixed-width font that scales.** AGNOS has Liberation Sans and the 8×16 bitmap font | Figures in Liberation Sans, whose digits are all as wide | agnos, rekha |
 | A tooltip | The full text of a long entry is not seen | dhancha |
@@ -57,8 +58,8 @@ that AGNOS has without a GPU.
 
 1. Wayland lives in a library that every program can take up, cylander, and not in abacus.
 2. dhancha's parts came first, as its 0.13.1.
-3. The first window ships without a clipboard and without Ctrl chords. The clipboard is abacus 1.1.0; its first step is a
-   message of setu's.
+3. The first window ships without a clipboard and without Ctrl chords. The clipboard is a library, takhti, and abacus
+   1.1.0 only adds it.
 
 ## To decide
 

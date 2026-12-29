@@ -1,0 +1,252 @@
+# select.cyr — a result that is chosen, to be copied: the answer, or that of an entry in a list.
+#
+# It is chosen by whole words: the number, its unit, or both. A number cut in half is another number. For the same
+# reason a word is copied in full where the line had no room for it.
+
+# The results that the last frame has shown. Their texts are memory of that frame, which is there until the next.
+enum AwSeen {
+    AW_SEEN_IN = 0;               # AW_VIEW for the answer, or the list
+    AW_SEEN_OF = 8;               # the answer, a Str, or the entry
+    AW_SEEN_FULL = 16;            # all of the text, and what of it is shown
+    AW_SEEN_SHOWN = 24;
+    AW_SEEN_X = 32;
+    AW_SEEN_MID = 40;
+    AW_SEEN_EM = 48;
+    AW_SEEN_SIZE = 56;
+}
+const AW_SEEN_MOST = 256;
+var _AW_SEEN = 0;
+var _AW_SEEN_N = 0;
+
+var AW_CHOSEN_IN = 0;             # what is chosen, or 0
+var AW_CHOSEN_OF = 0;
+var _AW_CHOSEN_FROM = 0;          # its first word, and the one behind its last
+var _AW_CHOSEN_TO = 0;
+var _AW_COPY = 0;                 # and its text, which stays when the line is scrolled away
+var _AW_COPY_N = 0;
+
+var _AW_HELD_IN = 0;              # where the button went down on a result and is still down
+var _AW_HELD_OF = 0;
+var _AW_HELD_WORD = 0;
+var _AW_HELD_X = 0;
+var _AW_DRAGS = 0;                # and the pointer has left that place, so it is no click
+const _AW_DRAG = 4;               # px that a pointer may move in a click
+
+# ---- words ----
+
+fn _aw_words(text) {
+    var n = 1;
+    while (load8(text) != 0) { if (load8(text) == 32) { n = n + 1; } text = text + 1; }
+    return n;
+}
+# Where word k of a text begins, and where it ends.
+fn _aw_word_from(text, k) {
+    var i = 0;
+    while (k > 0 && load8(text + i) != 0) { if (load8(text + i) == 32) { k = k - 1; } i = i + 1; }
+    return i;
+}
+fn _aw_word_end(text, k) {
+    var i = _aw_word_from(text, k);
+    while (load8(text + i) != 0 && load8(text + i) != 32) { i = i + 1; }
+    return i;
+}
+
+# ---- what is seen ----
+
+# Writes the result of `of`, `full` or what `shown` has of it, from x on, and what is chosen of it on a ground of its
+# own: the accent, or on a line that has that already, the other way round. How wide it is.
+fn aw_result(place, of, full, shown, x, mid, em, on_accent) {
+    var ink = dh_theme_ink();
+    if (on_accent) { ink = dh_theme_on_accent(); }
+    if (_AW_SEEN == 0) { _AW_SEEN = alloc(AW_SEEN_SIZE * AW_SEEN_MOST); }
+    if (_AW_SEEN != 0 && _AW_SEEN_N < AW_SEEN_MOST) {
+        var r = _AW_SEEN + AW_SEEN_SIZE * _AW_SEEN_N;
+        store64(r + AW_SEEN_IN, place);
+        store64(r + AW_SEEN_OF, of);
+        store64(r + AW_SEEN_FULL, full);
+        store64(r + AW_SEEN_SHOWN, shown);
+        store64(r + AW_SEEN_X, x);
+        store64(r + AW_SEEN_MID, mid);
+        store64(r + AW_SEEN_EM, em);
+        _AW_SEEN_N = _AW_SEEN_N + 1;
+    }
+    var wide = aw_text(AW_MONO, shown, x, mid, em, ink);
+    if (AW_CHOSEN_IN != place || AW_CHOSEN_OF != of) { return wide; }
+
+    var left = x + dh_text_width_n(AW_MONO, shown, _aw_word_from(shown, _AW_CHOSEN_FROM), em);
+    var right = x + wide;
+    if (_AW_CHOSEN_TO < _aw_words(shown)) {
+        right = x + dh_text_width_n(AW_MONO, shown, _aw_word_end(shown, _AW_CHOSEN_TO - 1), em);
+    }
+    var ground = dh_theme_accent();
+    var over = dh_theme_on_accent();
+    if (on_accent) { over = ground; ground = ink; }
+    var high = (em * 6 + 4) / 5;
+    aw_fill(left, mid - high / 2, right - left, high, ground);
+    # The text once more, within that ground only
+    var cx = AW_CX;
+    var cw = AW_CW;
+    var witness = AW_WITNESS;
+    if (left > AW_CX) { AW_CX = left; }
+    AW_CW = cx + cw - AW_CX;
+    if (right < cx + cw) { AW_CW = right - AW_CX; }
+    AW_WITNESS = 0;
+    if (AW_CW > 0) { aw_text(AW_MONO, shown, x, mid, em, over); }
+    AW_WITNESS = witness;
+    AW_CX = cx;
+    AW_CW = cw;
+    return wide;
+}
+
+# The result at a place in the window, or 0.
+fn aw_seen_at(x, y) {
+    var i = 0;
+    while (i < _AW_SEEN_N) {
+        var r = _AW_SEEN + AW_SEEN_SIZE * i;
+        var em = load64(r + AW_SEEN_EM);
+        var from = load64(r + AW_SEEN_X);
+        var off = y - load64(r + AW_SEEN_MID);
+        if (off < 0) { off = 0 - off; }
+        if (off <= em * 3 / 5 && x >= from - _AW_DRAG) {
+            if (x < from + aw_width(AW_MONO, load64(r + AW_SEEN_SHOWN), em) + _AW_DRAG) { return r; }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+fn _aw_seen_of(place, of) {
+    var i = 0;
+    while (i < _AW_SEEN_N) {
+        var r = _AW_SEEN + AW_SEEN_SIZE * i;
+        if (load64(r + AW_SEEN_IN) == place && load64(r + AW_SEEN_OF) == of) { return r; }
+        i = i + 1;
+    }
+    return 0;
+}
+# The word of a result that is at x, or the nearest.
+fn _aw_seen_word(r, x) {
+    var text = load64(r + AW_SEEN_SHOWN);
+    var n = _aw_words(text);
+    var k = 0;
+    x = x - load64(r + AW_SEEN_X);
+    while (k + 1 < n) {
+        if (x < dh_text_width_n(AW_MONO, text, _aw_word_from(text, k + 1), load64(r + AW_SEEN_EM))) { return k; }
+        k = k + 1;
+    }
+    return k;
+}
+
+# ---- choosing ----
+
+fn aw_choose_none() { AW_CHOSEN_IN = 0; AW_CHOSEN_OF = 0; _AW_COPY_N = 0; return 0; }
+
+# The words of a result from `from` up to `to`: 1, or 0 when there is no memory.
+fn aw_choose(place, of, full, from, to) {
+    if (_AW_COPY == 0) { _AW_COPY = alloc(ABACUS_MAX_INPUT + 1); }
+    if (_AW_COPY == 0) { return 0; }
+    var a = _aw_word_from(full, from);
+    var n = _aw_word_end(full, to - 1) - a;
+    if (n > ABACUS_MAX_INPUT) { return 0; }
+    memcpy(_AW_COPY, full + a, n);
+    _AW_COPY_N = n;
+    AW_CHOSEN_IN = place;
+    AW_CHOSEN_OF = of;
+    _AW_CHOSEN_FROM = from;
+    _AW_CHOSEN_TO = to;
+    return 1;
+}
+
+# All of a result, as a Str that may be 0: what the question does not say already, as it is shown.
+fn _aw_choose_all(place, of, result) {
+    if (result == 0) { return 0; }
+    var full = aw_short(aw_cstr(result));
+    return aw_choose(place, of, full, 0, _aw_words(full));
+}
+
+# The button goes down: whatever was chosen is not any more, and something may be from here on.
+fn _aw_choose_begin(button) {
+    aw_choose_none();
+    _AW_DRAGS = 0;
+    _AW_HELD_IN = 0;
+    if (button != 1) { return 0; }
+    var r = aw_seen_at(dh_pointer_x(), dh_pointer_y());
+    if (r == 0) { return 0; }
+    _AW_HELD_IN = load64(r + AW_SEEN_IN);
+    _AW_HELD_OF = load64(r + AW_SEEN_OF);
+    _AW_HELD_X = dh_pointer_x();
+    _AW_HELD_WORD = _aw_seen_word(r, _AW_HELD_X);
+    return 0;
+}
+
+# The pointer moves while the button is down: from the word where it went down to the one where it is.
+fn _aw_choose_to(x) {
+    if (_AW_HELD_IN == 0) { return 0; }
+    # It may have been let go outside of the window, where nobody is told.
+    if (_dh_press == 0) { _AW_HELD_IN = 0; return 0; }
+    var r = _aw_seen_of(_AW_HELD_IN, _AW_HELD_OF);
+    if (r == 0) { return 0; }
+    var way = x - _AW_HELD_X;
+    if (way < 0) { way = 0 - way; }
+    if (_AW_DRAGS == 0 && way < _AW_DRAG) { return 0; }
+    var from = _AW_HELD_WORD;
+    var to = _aw_seen_word(r, x);
+    if (to < from) { from = to; to = _AW_HELD_WORD; }
+    to = to + 1;
+    # Behind the last word that is shown there may be more of it, and more words.
+    var full = load64(r + AW_SEEN_FULL);
+    if (to == _aw_words(load64(r + AW_SEEN_SHOWN))) { to = _aw_words(full); }
+    if (aw_choose(_AW_HELD_IN, _AW_HELD_OF, full, from, to) == 0) { return 0; }
+    if (_AW_DRAGS == 0) {
+        _AW_DRAGS = 1;
+        # One thing is chosen at a time, so the release uses no entry either. The keys go where they are of use.
+        dh_text_select_none(AW_INPUT);
+        dh_text_select_none(AW_PLOT);
+        dh_text_select_none(AW_VALUE);
+        dh_list_select(AW_RECENTS, 0 - 1);
+        dh_list_select(AW_HISTORY, 0 - 1);
+        if (_AW_HELD_IN == AW_RECENTS) { dh_focus_set(AW_INPUT); }
+        if (_AW_HELD_IN == AW_VIEW && dh_focus_get() == 0) {
+            if (dh_widget_parent(AW_VALUE) == AW_VIEW) { dh_focus_set(AW_VALUE); } else { dh_focus_set(AW_INPUT); }
+        }
+    }
+    return 1;
+}
+
+# Ctrl+C: what is chosen here or in the field with the keys, and else the result of the entry that the keys are at, or
+# the answer. 1 when it was copied, 0 when it is the field's to do or there is nothing.
+fn _aw_copy_key() {
+    # ⚠ Not the widget whose handler this is: a key that a field has not taken yet comes to the view behind it too.
+    var w = dh_focus_get();
+    if (AW_CHOSEN_IN != 0) { return dh_clipboard_copy(_AW_COPY, _AW_COPY_N); }
+    if (dh_text_has_sel(w) == 1) { return 0; }
+    var h = abacus_app_get(AW_APP, ABACUS_APP_HISTORY);
+    var e = 0;
+    if (w == AW_RECENTS || w == AW_HISTORY) { e = aw_entry_of(h, w == AW_RECENTS, dh_list_selected(w)); }
+    var view = abacus_app_get(AW_APP, ABACUS_APP_VIEW);
+    if (e != 0) { _aw_choose_all(w, e, abacus_entry_result(e)); }
+    elif (view == ABACUS_VIEW_CALCULATOR) {
+        var result = abacus_app_get(AW_APP, ABACUS_APP_RESULT);
+        _aw_choose_all(AW_VIEW, result, result);
+    } elif (view == ABACUS_VIEW_CONVERTER) {
+        var result = abacus_app_get(AW_APP, ABACUS_APP_CONVERTED);
+        _aw_choose_all(AW_VIEW, result, result);
+    }
+    if (AW_CHOSEN_IN == 0) { return 0; }
+    # It is seen what was copied, and nothing if it was not.
+    if (dh_clipboard_copy(_AW_COPY, _AW_COPY_N) == 0) { aw_choose_none(); return 0; }
+    return 1;
+}
+
+# What an event means for all this: 1 when that is all there is to it.
+fn aw_choose_event(ev) {
+    var kind = dh_event_kind(ev);
+    if (kind == POINTER_BTN && dh_event_b(ev) == 1) { return _aw_choose_begin(dh_event_a(ev)); }
+    if (kind == POINTER_MOVE) { return _aw_choose_to(dh_event_a(ev)); }
+    if (kind != KEY) { return 0; }
+    _AW_DRAGS = 0;
+    var mods = dh_event_b(ev);
+    if ((dh_event_a(ev) | 32) == 99 && (mods & DH_MOD_CTRL) != 0 && (mods & (DH_MOD_ALT | DH_MOD_SUPER)) == 0) {
+        return _aw_copy_key();
+    }
+    return aw_choose_none();
+}

@@ -27,6 +27,11 @@ fn _as_event(kind, a, b) {
 
 # The next event as dhancha has it, 0 for none, or below 0 once the desktop is gone.
 fn _as_poll(win) {
+    # After every event, also one that changes nothing in the picture
+    var cursor = CYL_CURSOR_ARROW;
+    if (dh_text_editable(dh_hover_get()) == 1) { cursor = CYL_CURSOR_TEXT; }
+    if (aw_seen_at(dh_pointer_x(), dh_pointer_y()) != 0) { cursor = CYL_CURSOR_TEXT; }
+    cyl_set_cursor(win, cursor);
     var ev[72];
     loop {
         var r = cyl_next(win, &ev);
@@ -48,6 +53,7 @@ fn _as_poll(win) {
             if (n != 0) { return _as_event(POINTER_SCROLL, n, 0); }
         }
         if (kind == CYL_EV_FOCUS) { return _as_event(FOCUS, v, 0); }
+        if (kind == CYL_EV_PASTE) { return _as_event(DH_EV_PASTE, cyl_pasted(win), cyl_pasted_len(win)); }
         if (kind == CYL_EV_CLOSE) { return _as_event(WINDOW_CLOSE, 0, 0); }
         if (kind == CYL_EV_RESIZE) {
             if (cyl_resize(win) == 0) { return _as_event(WINDOW_CONFIGURE, cyl_width(win), cyl_height(win)); }
@@ -66,11 +72,8 @@ fn _as_present(win, surf, font) {
     store64(sds + SD_SURFACE_PIXELS_OFFSET, px);
     store64(sds + SD_SURFACE_STRIDE_OFFSET, 4 * cyl_width(win));
     aw_frame(sds);
-    var cursor = CYL_CURSOR_ARROW;
-    if (dh_text_editable(dh_hover_get()) == 1) { cursor = CYL_CURSOR_TEXT; }
-    cyl_set_cursor(win, cursor);
+    # A frame that aethersafha cannot take yet is presented again by cyl_next, in as many ms as cyl_due says.
     if (cyl_present(win) < 0) { return 0 - 6; }
-    if (cyl_due(win) >= 0) { return 0 - 45; }      # aethersafha could not take it yet
     return 0;
 }
 
@@ -86,7 +89,9 @@ fn aw_run_in(win, app) {
         store64(&src + DH_SOURCE_FD, cyl_fd(win));
         store64(&src + DH_SOURCE_POLL, &_as_poll);
         store64(&src + DH_SOURCE_PRESENT, &_as_present);
+        dh_clipboard_set(win, &cyl_copy, &cyl_paste, &cyl_due);
         r = dh_loop_run(surf, AW_SANS, &src);
+        dh_clipboard_set(0, 0, 0, 0);
     }
     # The number in the converter may be one that was not left yet.
     abacus_app_record(app);
@@ -102,7 +107,7 @@ fn aw_run(app, config) {
     AW_TZ = tz_load();
     var title = "Abacus \xE2\x80\x94 Calculator & Unit Converter";
     var win = cyl_open(CYL_ANY, title, "abacus", abacus_config_width(config), abacus_config_height(config),
-      ABACUS_MIN_WIDTH, ABACUS_MIN_HEIGHT, CYL_NO_REPEAT);
+      ABACUS_MIN_WIDTH, ABACUS_MIN_HEIGHT, CYL_NO_REPEAT | CYL_CLIPBOARD);
     if (win == 0) { _abacus_warn("no window: ", cyl_error_text(), 0); return 1; }
     return aw_run_in(win, app);
 }

@@ -509,9 +509,9 @@ fn aw_short(text) {
 
 fn aw_answer_height() { return AW_GAP / 2 + (AW_ANSWER * 6 + 4) / 5; }
 
-# Below a question, from x on, its answer (a Str or 0) or why there is none, and before it an equals sign as the seal.
-# The place is as high without either, so that nothing below it ever moves.
-fn aw_answer(x, y, room, answer, fault) {
+# In the view `place`, below a question, from x on, its answer (a Str or 0) or why there is none, and before it an
+# equals sign as the seal. It is as high without either, so that nothing below it ever moves.
+fn aw_answer(place, x, y, room, answer, fault) {
     y = y + AW_GAP / 2;
     var high = (AW_ANSWER * 6 + 4) / 5;
     var mid = y + high / 2;
@@ -543,5 +543,5 @@ fn aw_answer(x, y, room, answer, fault) {
     if (answer == 0) { return 0; }
     var short = aw_short(aw_cstr(answer));
     var em = aw_fitting(AW_MONO, short, room, AW_ANSWER);
-    return aw_text(AW_MONO, aw_fit(AW_MONO, short, em, room), x, mid, em, dh_theme_ink());
+    return aw_result(place, answer, short, aw_fit(AW_MONO, short, em, room), x, mid, em, 0);
 }

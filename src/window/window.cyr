@@ -147,6 +147,10 @@ fn aw_new(app) {
     _AW_USED_AT = 0;
     AW_RECENT_FROM = 0;
     AW_BY_KEY = 0;
+    _AW_SEEN_N = 0;
+    _AW_HELD_IN = 0;
+    _AW_DRAGS = 0;
+    aw_choose_none();
     return AW_ROOT;
 }
 
@@ -527,11 +531,26 @@ fn _aw_scroll(dy) {
     return 1;
 }
 
+# A text of `n` bytes is pasted into the field `w`: 0, and the field takes it. One that is too long changes nothing, and
+# it is said why: what would be left of it is another expression.
+fn _aw_pasted(w, role, text, n) {
+    # What the field has not taken yet comes to the view behind it as well.
+    if (dh_text_editable(w) == 0) { return 0; }
+    var keeps = strlen(dh_widget_text(w)) - (dh_text_sel_to(w) - dh_text_sel_from(w));
+    if (keeps + dh_text_paste_len(text, n) <= ABACUS_MAX_INPUT) { return 0; }
+    var f = ABACUS_APP_ERROR;
+    if (role == AW_IS_PLOT) { f = ABACUS_APP_PLOT_ERROR; }
+    if (role == AW_IS_VALUE) { f = ABACUS_APP_CONVERT_ERROR; }
+    abacus_fail(abacus_app_get(AW_APP, f), ABACUS_ERR_TOO_LONG);
+    return 1;
+}
+
 # Everything that happens to a widget of ours: 1 when that is all there is to it.
 fn _aw_on(w, ev) {
     var kind = dh_event_kind(ev);
     var role = dh_widget_userdata(w);
     if (kind == KEY || kind == POINTER_BTN) { AW_BY_KEY = kind == KEY; }
+    if (aw_choose_event(ev) == 1) { return 1; }
     if (role == AW_IS_GRAPH) { return aw_graph_event(AW_APP, w, ev); }
 
     if (kind == ACTIVATE) {
@@ -564,6 +583,7 @@ fn _aw_on(w, ev) {
         }
         return 0;
     }
+    if (kind == DH_EV_PASTE) { return _aw_pasted(w, role, dh_event_a(ev), dh_event_b(ev)); }
     if (kind == KEY) {
         if (role == AW_IS_INPUT && _aw_is_enter(ev)) { abacus_app_evaluate(AW_APP); return 1; }
         if (role == AW_IS_VALUE && _aw_is_enter(ev)) { abacus_app_record(AW_APP); return 1; }
@@ -604,6 +624,7 @@ fn aw_draw(sds) {
     var w = sd_surface_width(sds);
     var h = sd_surface_height(sds);
     aw_onto(sds, 0, 0, w, h);
+    _AW_SEEN_N = 0;
     aw_fill(0, 0, w, h, dh_theme_bg());
     return dh_draw_widget(sds, AW_ROOT, AW_SANS, 0, 0, w, h);
 }
@@ -677,7 +698,7 @@ fn _aw_draw_calculator(x, y, wide) {
     var f = abacus_app_get(AW_APP, ABACUS_APP_ERROR);
     aw_field_line(AW_INPUT, abacus_fault_code(f) != ABACUS_OK);
     aw_hint(AW_INPUT, "e.g. sqrt(144) * 2, what is 20% of 500, convert 5 km to miles");
-    aw_answer(x + AW_INSET, y + _aw_card_top() + AW_GAP + AW_LINE + AW_RULE, wide - AW_INSET - AW_INSET / 2,
+    aw_answer(AW_VIEW, x + AW_INSET, y + _aw_card_top() + AW_GAP + AW_LINE + AW_RULE, wide - AW_INSET - AW_INSET / 2,
       abacus_app_get(AW_APP, ABACUS_APP_RESULT), f);
     var name = "Recent";
     if (dh_list_count(AW_RECENTS) == 0) { name = "No calculations yet"; }
@@ -702,7 +723,7 @@ fn _aw_draw_converter(x, y, wide) {
     aw_field_line(AW_FROM, 0);
     aw_field_line(AW_TO, 0);
     aw_button(AW_SWAP, "Swap", dh_theme_ink());
-    aw_answer(x + AW_INSET, dh_widget_y(AW_VALUE) + AW_LINE + AW_RULE, wide - AW_INSET - AW_INSET / 2,
+    aw_answer(AW_VIEW, x + AW_INSET, dh_widget_y(AW_VALUE) + AW_LINE + AW_RULE, wide - AW_INSET - AW_INSET / 2,
       abacus_app_get(AW_APP, ABACUS_APP_CONVERTED), f);
     var c = abacus_app_get(AW_APP, ABACUS_APP_CATEGORY);
     var i = 0;

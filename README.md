@@ -15,6 +15,7 @@ Abacus is the native GUI for the [abaco](https://github.com/MacCracken/abaco) ma
 - **Natural Language Math** — ask questions like "what's 15% of 847?" or "convert 5 miles to km". This is a small parser inside abacus: nothing leaves the machine. Currency conversion is recognised but has no source of exchange rates yet
 - **Function Plotter** — graph of any expression in `x` (e.g. `sin(x)`, `x^2 - 3`), with the calculator's variables. It begins with x from -10 to 10; drag it to move, zoom with the wheel, bring it back with a double click, and it is computed anew for what is shown
 - **Calculation History** — persistent history with click-to-reuse
+- **Copy and Paste** — in every field, and for results: choose one with the pointer, or press Ctrl+C with nothing chosen to copy the answer. On AGNOS this needs aethersafha 0.18.6
 - **AGNOS Look** — the MUDRA and SHANTA themes of [rupa](https://github.com/MacCracken/rupa), the design system of the AGNOS desktop, each dark and light
 
 ## Status
@@ -26,13 +27,11 @@ version in Rust is 2026.12.26, kept in `rust-old/`.
 Every result is the 64-bit float nearest to the exact one: `0.1 + 0.2 - 0.3` is 0, and so is `sin(pi)`
 ([the error limit](docs/adr/001-one-error-limit.md), [what changed](docs/development/port-conflicts.md)).
 
-Copy and paste come with 1.1.0 ([roadmap](docs/development/roadmap.md)).
-
 ## Dependencies
 
 - **[abaco](https://github.com/MacCracken/abaco)** 2.11.0 — exact numbers, functions, tokenizer
-- **[dhancha](https://github.com/MacCracken/dhancha)** 0.13.1 — the widgets, with sadish, rupa, rekha, kashi and setu below it
-- **[cylander](https://github.com/MacCracken/cylander)** 0.1.0 — the window, on both desktops
+- **[dhancha](https://github.com/MacCracken/dhancha)** 0.14.0 — the widgets, with sadish, rupa, rekha, kashi and setu below it
+- **[cylander](https://github.com/MacCracken/cylander)** 0.2.0 — the window, on both desktops, and with [takhti](https://github.com/MacCracken/takhti) 0.1.0 the clipboard
 - the Cyrius standard library
 
 It is one static binary. Its text is in Liberation Sans, which AGNOS has built in, and on Linux in that or DejaVu Sans, with

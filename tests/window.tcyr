@@ -1,5 +1,5 @@
-# window.tcyr — what a user does in the window, and what is seen then. Each of these held in the Rust version, whose
-# tests/ui.rs has them for egui; what needs a clipboard comes back with it.
+# window.tcyr — what a user does in the window, and what is seen then. Nearly each of these held in the Rust version,
+# whose tests/ui.rs has them for egui.
 include "tests/desk.cyr"
 
 fn t_typing_starts_in_the_calculator_and_enter_keeps_the_focus() {
@@ -550,6 +550,278 @@ fn t_a_click_moves_no_entry_from_under_the_pointer() {
     return 0;
 }
 
+fn t_a_paste_that_is_too_long_is_refused() {
+    var app = u_app();
+    u_open(app, 800, 560);
+    u_clipboard(t_repeat("12.50 + ", 600, "1"));
+    u_type("2+3");
+    u_press(U_ENTER, 0);
+    u_paste();
+    t_same(u_result(app), "5", "the text is as it was, and so is what it comes to");
+    t_same(u_field(app, ABACUS_APP_INPUT), "2+3", "nothing of it is in the field");
+    assert_eq(abacus_fault_code(u_field(app, ABACUS_APP_ERROR)), ABACUS_ERR_TOO_LONG, "it is too long");
+    assert(u_find_from("Expression too long") >= 0, "which is said");
+    u_type("4");
+    assert_eq(abacus_fault_code(u_field(app, ABACUS_APP_ERROR)), ABACUS_OK, "until it is written on");
+    u_click_widget(AW_PLOT);
+    u_paste();
+    t_same(u_field(app, ABACUS_APP_PLOT_INPUT), "", "nor a function");
+    assert_eq(abacus_plot_is_shown(u_plot_of(app)), 0, "no graph");
+    assert_eq(abacus_fault_code(u_field(app, ABACUS_APP_PLOT_ERROR)), ABACUS_ERR_TOO_LONG, "and why");
+    u_click_on("Converter");
+    u_click_widget(AW_VALUE);
+    u_paste();
+    t_same(u_field(app, ABACUS_APP_VALUE), "", "nor a number");
+    assert_eq(abacus_fault_code(u_field(app, ABACUS_APP_CONVERT_ERROR)), ABACUS_ERR_TOO_LONG, "and why");
+    # The limit itself: 4096 bytes go in, by one more nothing does. What is chosen makes room.
+    app = u_app();
+    u_open(app, 800, 560);
+    u_clipboard(t_repeat("1", 4095, "7"));
+    u_paste();
+    assert_eq(strlen(u_field(app, ABACUS_APP_INPUT)), 4096, "as long as there may be");
+    u_clipboard("8");
+    u_paste();
+    assert_eq(strlen(u_field(app, ABACUS_APP_INPUT)), 4096, "no more");
+    u_ctrl(U_A);
+    u_clipboard(t_repeat("2", 4095, "9"));
+    u_paste();
+    t_same(u_field(app, ABACUS_APP_INPUT), U_CLIPPED, "but another one instead");
+    return 0;
+}
+
+fn t_texts_go_from_field_to_field() {
+    var app = u_app();
+    u_open(app, 800, 560);
+    u_clipboard(0);
+    u_ctrl(U_V);
+    t_same(u_field(app, ABACUS_APP_INPUT), "", "an empty clipboard");
+    u_type("sin(2)*3");
+    u_press(U_ENTER, 0);
+    u_ctrl(U_A);
+    u_ctrl(U_C);
+    t_same(u_clipped(), "sin(2)*3", "what is chosen in the field, and not the answer");
+    assert(streq(u_result(app), "") == 0, "a copy changes nothing");
+    u_ctrl(U_X_KEY);
+    t_same(u_field(app, ABACUS_APP_INPUT), "", "cut");
+    t_same(u_result(app), "", "with it went the answer");
+    u_click_widget(AW_PLOT);
+    u_type("x+");
+    u_paste();
+    t_same(u_field(app, ABACUS_APP_PLOT_INPUT), "x+sin(2)*3", "into the function");
+    assert_eq(abacus_plot_runs(u_plot_of(app)), 1, "whose graph is there at once");
+    # Of several lines, one: never two numbers grown together
+    u_click_widget(AW_INPUT);
+    u_clipboard("12 +\r\n34\n");
+    u_paste();
+    t_same(u_field(app, ABACUS_APP_INPUT), "12 + 34", "two lines");
+    u_press(U_ENTER, 0);
+    t_same(u_result(app), "46", "and their sum");
+    u_click_on("Converter");
+    store64(app + ABACUS_APP_FROM, u_unit("kilometer"));
+    store64(app + ABACUS_APP_TO, u_unit("meter"));
+    u_click_widget(AW_VALUE);
+    u_clipboard("2.5\n");
+    u_paste();
+    t_same(u_converted(app), "2.5 km = 2500 m", "converted as soon as it is there");
+    return 0;
+}
+
+fn t_a_result_in_a_list_can_be_copied_and_clicked() {
+    var view = ABACUS_VIEW_CALCULATOR;
+    while (view != 0 - 1) {
+        var app = u_app();
+        u_push(app, "convert 5 MW to kW", "5 MW = 5000 kW");
+        abacus_app_show(app, view);
+        u_open(app, 800, 560);
+        u_clipboard(0);
+        u_drag(u_find("5000 kW"), 1, 105);
+        u_ctrl(U_C);
+        t_same(u_clipped(), "5000 kW", "while the button is down");
+        u_drop();
+        t_same(u_field(app, ABACUS_APP_INPUT), "", "and that uses nothing");
+        assert_eq(abacus_app_get(app, ABACUS_APP_VIEW), view, "nor goes anywhere");
+        u_ctrl(U_C);
+        assert_eq(U_COPIES, 2, "or when it is up again");
+        if (view == ABACUS_VIEW_CALCULATOR) {
+            # From then on what is written is copied, but not because Ctrl is pressed.
+            u_feed(KEY, 0xE0, 1);
+            u_feed(KEY, 0xE0, 0);
+            u_ctrl(U_C);
+            t_same(u_clipped(), "5000 kW", "still");
+            u_type("7*6");
+            t_same(u_field(app, ABACUS_APP_INPUT), "7*6", "the keys go into the field");
+            u_ctrl(U_A);
+            u_ctrl(U_C);
+            t_same(u_clipped(), "7*6", "what is written");
+        }
+        u_click_on("5000 kW");
+        t_same(u_field(app, ABACUS_APP_INPUT), "convert 5 MW to kW", "a click uses it");
+        if (view == ABACUS_VIEW_CALCULATOR) { view = ABACUS_VIEW_HISTORY; } else { view = 0 - 1; }
+    }
+    return 0;
+}
+
+# A number without its unit, but never half of one, and never what an ellipsis leaves of it
+fn t_results_are_chosen_by_words() {
+    var app = u_app();
+    u_push(app, "0.1 mile to km", "0.1 mi = 0.1609344 km");
+    u_open(app, 800, 560);
+    u_clipboard(0);
+    var i = u_find("0.1609344 km");
+    var x = U_X[i];
+    var wide = U_WIDE[i];
+    var mid = U_MID[i];
+    var accent = dh_theme_accent();
+    assert_eq(u_ink(x, mid - 7, wide, 14, accent), 0, "nothing is chosen");
+    u_drag(i, 10, 40);
+    u_ctrl(U_C);
+    t_same(u_clipped(), "0.1609344", "the number, from within it");
+    var half = u_ink(x, mid - 7, wide * 7 / 10, 14, accent);
+    assert(half > wide * 5, "that is seen");
+    assert_eq(u_ink(x + wide * 4 / 5, mid - 7, wide / 5, 14, accent), 0, "without its unit");
+    u_drop();
+    u_drag(i, 99, 90);
+    u_ctrl(U_C);
+    t_same(u_clipped(), "km", "the unit");
+    u_drop();
+    u_drag(i, 99, 30);
+    u_ctrl(U_C);
+    t_same(u_clipped(), "0.1609344 km", "backwards, both");
+    assert(u_ink(x, mid - 7, wide, 14, accent) > half, "that is seen");
+    u_drop();
+    # Another press, anywhere, and it is over.
+    u_click(300, 20);
+    assert_eq(u_ink(x, mid - 7, wide, 14, accent), 0, "nothing any more");
+    U_COPIES = 0;
+    u_ctrl(U_C);
+    assert_eq(U_COPIES, 0, "to copy either");
+    # A hand that is not quite still, and the other buttons
+    u_feed(POINTER_MOVE, x + 5, mid);
+    u_feed(POINTER_BTN, 1, 1);
+    u_feed(POINTER_MOVE, x + 7, mid);
+    u_drop();
+    t_same(u_field(app, ABACUS_APP_INPUT), "0.1 mile to km", "was a click");
+    app = u_app();
+    u_push(app, "0.1 mile to km", "0.1 mi = 0.1609344 km");
+    u_open(app, 800, 560);
+    u_feed(POINTER_MOVE, x + 5, mid);
+    u_feed(POINTER_BTN, 2, 1);
+    u_feed(POINTER_MOVE, x + 60, mid);
+    u_frame();
+    assert_eq(AW_CHOSEN_IN, 0, "chooses nothing");
+    u_feed(POINTER_BTN, 2, 0);
+    # Let go outside of the window, where it is not told; then the pointer comes back.
+    u_drag(u_find("0.1609344 km"), 10, 40);
+    u_feed(POINTER_MOVE, 0 - 1, 0 - 1);
+    u_drop();
+    u_ctrl(U_C);
+    t_same(u_clipped(), "0.1609344", "chosen still");
+    u_move(x + wide, mid);
+    u_ctrl(U_C);
+    t_same(u_clipped(), "0.1609344", "and no more than that");
+    u_drop();
+    # One thing at a time: what was chosen in the field is not any more.
+    u_type("12+3");
+    u_ctrl(U_A);
+    u_drag(u_find("0.1609344 km"), 10, 40);
+    assert_eq(dh_text_has_sel(AW_INPUT), 0, "nothing in the field");
+    u_drop();
+    # Ctrl+Alt is how some layouts type a letter.
+    U_COPIES = 0;
+    u_feed(KEY, 0xE2, 1);
+    u_ctrl(U_C);
+    u_feed(KEY, 0xE2, 0);
+    assert_eq(U_COPIES, 0, "no copy");
+    # A result with no room for all of it
+    app = u_app();
+    var long = t_repeat("123456789", 30, " km");
+    u_push(app, "long", long);
+    abacus_app_show(app, ABACUS_VIEW_HISTORY);
+    u_open(app, 520, 380);
+    i = u_find_from("123456789");
+    assert_eq(u_is_elided(i), 1, "is cut");
+    u_drag(i, 10, 60);
+    u_ctrl(U_C);
+    t_same(u_clipped(), long, "but copied in full");
+    u_drop();
+    return 0;
+}
+
+fn t_the_answer_is_copied_when_nothing_is_chosen() {
+    var app = u_app_with(3);
+    u_open(app, 800, 560);
+    u_clipboard(0);
+    u_ctrl(U_C);
+    assert_eq(U_COPIES, 0, "no answer yet");
+    u_type("6*7");
+    u_press(U_ENTER, 0);
+    var i = u_find("42");
+    assert_eq(u_ink(U_X[i], U_MID[i] - U_EM[i] / 2, U_WIDE[i], U_EM[i], dh_theme_accent()), 0, "a plain answer");
+    u_ctrl(U_C);
+    t_same(u_clipped(), "42", "the answer");
+    assert(u_ink(U_X[i], U_MID[i] - U_EM[i] / 2, U_WIDE[i], U_EM[i], dh_theme_accent()) > 100, "and it is seen that");
+    # In each theme on the accent, and in the ink that is read on it
+    var names = "mudra-light|mudra-dark|shanta-light|shanta-dark|";
+    var at = 0;
+    while (load8(names + at) != 0) {
+        var name[16];
+        var n = 0;
+        while (load8(names + at) != 124) { store8(&name + n, load8(names + at)); n = n + 1; at = at + 1; }
+        store8(&name + n, 0);
+        at = at + 1;
+        aw_theme(&name);
+        u_frame();
+        i = u_find("42");
+        var top = U_MID[i] - U_EM[i] / 2;
+        var ground = u_ink(U_X[i], top, U_WIDE[i], U_EM[i], dh_theme_accent());
+        assert(ground > U_WIDE[i] * U_EM[i] / 2, &name);
+        assert(u_ink(U_X[i], top, U_WIDE[i], U_EM[i], dh_theme_on_accent()) > 50, &name);
+    }
+    aw_theme("mudra-dark");
+    u_type("+");
+    U_COPIES = 0;
+    u_ctrl(U_C);
+    assert_eq(U_COPIES, 0, "not that of another text");
+    u_type("/");
+    u_press(U_ENTER, 0);
+    u_ctrl(U_C);
+    assert_eq(U_COPIES, 0, "nor why there is none");
+    # With the pointer, in the converter as well
+    u_click_on("Converter");
+    store64(app + ABACUS_APP_FROM, u_unit("kilometer"));
+    store64(app + ABACUS_APP_TO, u_unit("meter"));
+    u_click_widget(AW_VALUE);
+    u_type("3");
+    u_ctrl(U_C);
+    t_same(u_clipped(), "3000 m", "what the question does not say");
+    u_drag(u_find("3000 m"), 5, 30);
+    u_ctrl(U_C);
+    t_same(u_clipped(), "3000", "or a part of it");
+    u_drop();
+    # By the keys alone, from a list: the entry they are at. Its line has the accent for its ground.
+    u_click_on("History");
+    u_press(U_TAB, 0);
+    var tabs = 0;
+    while (dh_focus_get() != AW_HISTORY && tabs < 12) { u_press(U_TAB, 0); tabs = tabs + 1; }
+    u_press(U_DOWN, 0);
+    u_press(U_DOWN, 0);
+    U_CLIPPED = 0;
+    var e = aw_entry_of(abacus_app_get(app, ABACUS_APP_HISTORY), 0, dh_list_selected(AW_HISTORY));
+    assert(e != 0, "an entry");
+    u_ctrl(U_C);
+    t_same(u_clipped(), aw_short(str_cstr(abacus_entry_result(e))), "its result");
+    i = u_find(u_clipped());
+    var top = U_MID[i] - 7;
+    assert(u_ink(U_X[i], top, U_WIDE[i], 14, dh_theme_on_accent()) > U_WIDE[i] * 5, "the other way round");
+    u_press(U_ENTER, 0);
+    t_same(u_field(app, ABACUS_APP_INPUT), str_cstr(abacus_entry_input(e)), "and Enter uses it as before");
+    # A desktop without a clipboard: nothing is copied, and nothing looks as if it was.
+    dh_clipboard_set(0, 0, 0, 0);
+    u_ctrl(U_C);
+    assert_eq(AW_CHOSEN_IN, 0, "nothing");
+    return 0;
+}
+
 fn main() {
     t_init();
     args_init();
@@ -579,6 +851,11 @@ fn main() {
     t_the_plot_shows_the_new_value_of_a_variable();
     t_the_second_click_of_two_uses_nothing_else();
     t_a_click_moves_no_entry_from_under_the_pointer();
+    t_a_paste_that_is_too_long_is_refused();
+    t_texts_go_from_field_to_field();
+    t_a_result_in_a_list_can_be_copied_and_clicked();
+    t_results_are_chosen_by_words();
+    t_the_answer_is_copied_when_nothing_is_chosen();
     return t_end();
 }
 var r = main();
