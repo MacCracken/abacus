@@ -2,9 +2,18 @@
 
 All notable changes to Abacus will be documented in this file.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-28
 
-The port to Cyrius 6.7.24, without its window yet: that is 3.0.0, and `docs/development/roadmap.md` has the way there.
+Abacus in Cyrius 6.7.24: the engine first, and now the window. It is built for aethersafha, the desktop of AGNOS, and runs
+on Wayland as well. It is the release after 2026.12.26: versions are no longer dates.
+
+### Added
+- The window on [dhancha](https://github.com/MacCracken/dhancha) and [cylander](https://github.com/MacCracken/cylander): calculator, converter, history and graph, in the four themes, laid out as before
+- One static binary of 1.8 MB for each of Linux x86_64, Linux aarch64 and AGNOS, without a library to install
+
+### Not here any more
+- Copy and paste: they come back with 1.1.0. Results in the lists cannot be selected until then
+- X11, screen readers and scaled screens, which came with egui, and the full text of a long entry while the pointer is on it
 
 ### Changed
 - Every result is the 64-bit float nearest to the exact value of the text, where it was rounded at every step: one error limit for expressions, conversions and graphs (`docs/adr/001-one-error-limit.md`). Values that differ are in `docs/development/port-conflicts.md`
@@ -12,7 +21,10 @@ The port to Cyrius 6.7.24, without its window yet: that is 3.0.0, and `docs/deve
 - `-2^2` is -4 and `-5!` is -120, as in standard notation; they were 4 and an error
 - A graph is given up after an amount of work and not after 250 ms, so it is the same on every machine
 - `x!` has a value for numbers that are not whole
-- dhancha 0.13.1 and the five libraries below it are pinned for the window, as the feature `window`, which is on
+- The wheel zooms the graph with Ctrl and without: aethersafha keeps to itself what is done with Ctrl. A double click brings the graph back to where it began
+- The arrow keys, Home, End and the page keys move through a list, and Enter uses the entry. Tab goes on to the next thing and no longer from entry to entry
+- Text is in Liberation Sans and Mono of the system, where the fonts of egui were built in
+- The libraries of the window are the feature `window`, which is on: `--no-default-features` builds without them
 - The Rust version is frozen in `rust-old/`
 
 ### Fixed

@@ -1,0 +1,106 @@
+# shell.tcyr — the program's own loop, against a desktop in a process of its own that speaks aethersafha's protocol.
+# What is typed there is calculated here, and seen there.
+include "tests/support.cyr"
+include "src/window/lib.cyr"
+
+# What both processes have
+enum Desk { D_FRAMES = 0; D_W = 8; D_H = 16; D_INK = 24; D_WHAT = 32; }
+var S = 0;
+
+var D_FD = 0;
+var D_BUF = 0;
+var D_PX = 0;
+
+# Takes what the program sends until it is quiet, and looks at the last frame.
+fn d_frames(m) {
+    var seen = 0;
+    while (fd_wait_ready(D_FD, 0, 300) > 0) {
+        if (setu_read_msg(D_FD, m) < 0) { return 0 - 1; }
+        var kind = setu_msg_kind(m);
+        if (kind == SETU_CREATE_SURFACE) { setu_send(D_FD, setu_surface_created(4)); }
+        if (kind == SETU_ATTACH) {
+            store64(S + D_W, setu_msg_arg(m, 1));
+            store64(S + D_H, setu_msg_arg(m, 2));
+            D_BUF = setu_msg_arg(m, 5);
+        }
+        if (kind == SETU_COMMIT) { store64(S + D_FRAMES, load64(S + D_FRAMES) + 1); seen = 1; }
+    }
+    if (seen == 0) { return 0; }
+    var n = load64(S + D_W) * load64(S + D_H);
+    setu_buf_read(D_BUF, D_PX, 4 * n);
+    var ink = 0;
+    var i = 0;
+    while (i < n) { if ((load32(D_PX + 4 * i) & 0xFFFFFF) == 0xE7E9EF) { ink = ink + 1; } i = i + 1; }
+    store64(S + D_INK, ink);
+    return 1;
+}
+fn d_key(usage) {
+    setu_send(D_FD, setu_input_key(4, usage, 1));
+    return setu_send(D_FD, setu_input_key(4, usage, 0));
+}
+
+fn d_serve(listener) {
+    var m = setu_msg_new();
+    D_PX = alloc(4 * 1000 * 1000);
+    D_FD = 0 - 1;
+    while (D_FD < 0) { D_FD = setu_accept(listener); if (D_FD < 0) { sleep_ms(1); } }
+    d_frames(m);
+    var first = load64(S + D_INK);
+    setu_send(D_FD, setu_input_focus(4, 1));
+    # 6*7 and Enter
+    d_key(0x23);
+    setu_send(D_FD, setu_input_key(4, 0xE1, 1));
+    d_key(0x25);
+    setu_send(D_FD, setu_input_key(4, 0xE1, 0));
+    d_key(0x24);
+    d_key(0x28);
+    d_frames(m);
+    if (load64(S + D_INK) > first + 100) { store64(S + D_WHAT, load64(S + D_WHAT) | 1); }          # a large answer
+    # Another size, to the converter, a number, and closed while it is written
+    setu_send(D_FD, setu_configure(4, 900, 640, 0));
+    d_frames(m);
+    if (load64(S + D_W) == 900 && load64(S + D_H) == 640) { store64(S + D_WHAT, load64(S + D_WHAT) | 2); }
+    var quiet = load64(S + D_FRAMES);
+    d_frames(m);
+    if (load64(S + D_FRAMES) == quiet) { store64(S + D_WHAT, load64(S + D_WHAT) | 4); }            # nothing, no frame
+    setu_send(D_FD, setu_close(4));
+    while (setu_read_msg(D_FD, m) >= 0) { }
+    store64(S + D_WHAT, load64(S + D_WHAT) | 8);                                                    # it has gone
+    sys_exit_group(0);
+    return 0;
+}
+
+fn main() {
+    t_init();
+    S = cyr_mmap(0, 4096, 3, 0x21, 0 - 1, 0);
+    var path = "build/shell.sock";
+    sys_unlink(path);
+    var l = setu_listen(path);
+    var pid = sys_fork();
+    if (pid == 0) { d_serve(l); }
+    var app = abacus_app_new(abacus_config_default(), abacus_history_new(10));
+    aw_theme("mudra-dark");
+    aw_fonts();
+    var win = cyl_open_over(CYL_SETU, setu_client_connect(path), "Abacus", "abacus", 800, 560, 520, 380, CYL_NO_REPEAT);
+    assert(win != 0, "a window");
+    # A conversion whose field is not left before the end
+    abacus_field_set(abacus_app_get(app, ABACUS_APP_VALUE), "5");
+    store64(app + ABACUS_APP_FROM, abacus_unit_find(T_F, "mile"));
+    store64(app + ABACUS_APP_TO, abacus_unit_find(T_F, "kilometer"));
+    abacus_app_convert(app);
+    assert_eq(aw_run_in(win, app), 0, "until it is closed");
+    var st[8];
+    sys_waitpid(pid, &st, 0);
+    sys_unlink(path);
+    assert_eq(load64(S + D_WHAT) & 1, 1, "the answer was seen");
+    assert_eq(load64(S + D_WHAT) & 2, 2, "in the other size as well");
+    assert_eq(load64(S + D_WHAT) & 4, 4, "and no frame without a reason");
+    assert_eq(load64(S + D_WHAT) & 8, 8, "then the program let go");
+    var h = abacus_app_get(app, ABACUS_APP_HISTORY);
+    assert_eq(abacus_history_count(h), 2, "two entries");
+    t_same(str_cstr(abacus_entry_input(abacus_history_at(h, 0))), "6*7", "what was typed");
+    t_same(str_cstr(abacus_entry_input(abacus_history_at(h, 1))), "5 mile to kilometer", "and what was not left");
+    return t_end();
+}
+var r = main();
+sys_exit_group(r);

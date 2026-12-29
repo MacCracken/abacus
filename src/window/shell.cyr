@@ -1,0 +1,108 @@
+# shell.cyr — the window on a desktop: cylander's events as dhancha takes them, frames, and the loop.
+
+var _AS_WHEEL = 0;                # what of a detent has come so far, in 120ths
+var _AS_ARENA = 0;                # memory for one frame: texts, outlines, coverage
+var _AS_SURFACE: i64[4];          # the frame of cylander's that is drawn into, as sadish knows it
+
+# One frame: every widget in its place, and all of it drawn onto `sds`.
+fn aw_frame(sds) {
+    if (_AS_ARENA == 0) { _AS_ARENA = arena_new_growable(1 << 20); }
+    if (_AS_ARENA != 0) { arena_reset(_AS_ARENA); }
+    dh_frame_arena_set(_AS_ARENA);
+    var w = sd_surface_width(sds);
+    var h = sd_surface_height(sds);
+    aw_place(w, h);
+    dh_layout_apply(AW_ROOT, w, h);
+    aw_draw(sds);
+    # What is made between frames has to stay.
+    dh_frame_arena_set(0);
+    return 0;
+}
+
+fn _as_event(kind, a, b) {
+    var ev = dh_event_scratch(kind);
+    dh_event_set_payload(ev, a, b);
+    return ev;
+}
+
+# The next event as dhancha has it, 0 for none, or below 0 once the desktop is gone.
+fn _as_poll(win) {
+    var ev[72];
+    loop {
+        var r = cyl_next(win, &ev);
+        if (r <= 0) { return r; }
+        var kind = cyl_event_kind(&ev);
+        var v = cyl_event_value(&ev);
+        if (kind == CYL_EV_KEY && cyl_event_usage(&ev) != 0) { return _as_event(KEY, cyl_event_usage(&ev), v); }
+        if (kind == CYL_EV_MOTION) { return _as_event(POINTER_MOVE, cyl_event_x(&ev), cyl_event_y(&ev)); }
+        if (kind == CYL_EV_BUTTON) { return _as_event(POINTER_BTN, cyl_event_code(&ev), v); }
+        if (kind == CYL_EV_POINTER) {
+            # Outside it is over nothing.
+            if (v == 0) { return _as_event(POINTER_MOVE, 0 - 1, 0 - 1); }
+            return _as_event(POINTER_MOVE, cyl_event_x(&ev), cyl_event_y(&ev));
+        }
+        if (kind == CYL_EV_WHEEL) {
+            _AS_WHEEL = _AS_WHEEL + v;
+            var n = _AS_WHEEL / 120;
+            _AS_WHEEL = _AS_WHEEL - 120 * n;
+            if (n != 0) { return _as_event(POINTER_SCROLL, n, 0); }
+        }
+        if (kind == CYL_EV_FOCUS) { return _as_event(FOCUS, v, 0); }
+        if (kind == CYL_EV_CLOSE) { return _as_event(WINDOW_CLOSE, 0, 0); }
+        if (kind == CYL_EV_RESIZE) {
+            if (cyl_resize(win) == 0) { return _as_event(WINDOW_CONFIGURE, cyl_width(win), cyl_height(win)); }
+        }
+    }
+    return 0;
+}
+
+# -45 is dhancha's "not now, ask again".
+fn _as_present(win, surf, font) {
+    var px = cyl_pixels(win);
+    if (px == 0) { return 0 - 45; }
+    var sds = &_AS_SURFACE;
+    store64(sds + SD_SURFACE_WIDTH_OFFSET, cyl_width(win));
+    store64(sds + SD_SURFACE_HEIGHT_OFFSET, cyl_height(win));
+    store64(sds + SD_SURFACE_PIXELS_OFFSET, px);
+    store64(sds + SD_SURFACE_STRIDE_OFFSET, 4 * cyl_width(win));
+    aw_frame(sds);
+    var cursor = CYL_CURSOR_ARROW;
+    if (dh_text_editable(dh_hover_get()) == 1) { cursor = CYL_CURSOR_TEXT; }
+    cyl_set_cursor(win, cursor);
+    if (cyl_present(win) < 0) { return 0 - 6; }
+    if (cyl_due(win) >= 0) { return 0 - 45; }      # aethersafha could not take it yet
+    return 0;
+}
+
+# The application in the window `win` until that is closed: 0, or 1 when the desktop is gone. The window is closed then.
+fn aw_run_in(win, app) {
+    var surf = dh_surface_new(cyl_width(win), cyl_height(win));
+    var root = aw_new(app);
+    var r = 0 - 1;
+    if (surf != 0 && root != 0) {
+        dh_surface_set_root(surf, root);
+        var src: i64[4];
+        store64(&src + DH_SOURCE_CTX, win);
+        store64(&src + DH_SOURCE_FD, cyl_fd(win));
+        store64(&src + DH_SOURCE_POLL, &_as_poll);
+        store64(&src + DH_SOURCE_PRESENT, &_as_present);
+        r = dh_loop_run(surf, AW_SANS, &src);
+    }
+    # The number in the converter may be one that was not left yet.
+    abacus_app_record(app);
+    cyl_close(win);
+    if (r < 0) { _abacus_warn("the desktop has ended the window", 0, 0); return 1; }
+    return 0;
+}
+
+# The application in a window of the desktop there is: 0, or 1 when there is none.
+fn aw_run(app, config) {
+    aw_theme(abacus_config_theme(config));
+    aw_fonts();
+    AW_TZ = tz_load();
+    var title = "Abacus \xE2\x80\x94 Calculator & Unit Converter";
+    var win = cyl_open(CYL_ANY, title, "abacus", abacus_config_width(config), abacus_config_height(config),
+      ABACUS_MIN_WIDTH, ABACUS_MIN_HEIGHT, CYL_NO_REPEAT);
+    if (win == 0) { _abacus_warn("no window: ", cyl_error_text(), 0); return 1; }
+    return aw_run_in(win, app);
+}

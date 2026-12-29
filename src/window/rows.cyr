@@ -1,0 +1,170 @@
+# rows.cyr — the lines of the two lists: the recent calculations, and the history with a line for each day.
+#
+# A list is a LIST of dhancha with one CANVAS for each line. The canvases are all alike and know only their number:
+# what a line says is asked at every draw, so an entry that is added moves nothing but texts.
+
+const AW_RECENT = 10;             # entries of the history that the calculator shows
+
+var AW_TZ = 0;                    # the zone of tz_load, or 0 for UTC
+
+# The entry that the recent ones begin with, from a click on one until the pointer leaves: the answer adds an entry,
+# which would move all others from under it. 0 for the newest.
+var AW_RECENT_FROM = 0;
+
+# The lines of the history: the number of an entry, or -1 - that of the first entry of a day, for its heading.
+var _AW_LINES = 0;
+var _AW_LINE_COUNT = 0;
+var _AW_LINES_OF = -1;            # how many entries, and which was the last, when they were counted
+var _AW_LINES_LAST = 0;
+
+# The number of the newest entry that the recent ones show, or -1.
+fn aw_recent_first(h) {
+    var n = abacus_history_count(h);
+    if (AW_RECENT_FROM == 0) { return n - 1; }
+    var i = n - 1;
+    while (i >= 0) {
+        if (abacus_history_at(h, i) == AW_RECENT_FROM) { return i; }
+        i = i - 1;
+    }
+    AW_RECENT_FROM = 0;
+    return n - 1;
+}
+fn aw_recent_count(h) {
+    var n = aw_recent_first(h) + 1;
+    if (n > AW_RECENT) { return AW_RECENT; }
+    return n;
+}
+
+# Counts the lines of the history again, if it has changed: newest first, each day above its entries.
+fn aw_lines(h) {
+    var n = abacus_history_count(h);
+    var last = 0;
+    if (n > 0) { last = abacus_history_at(h, n - 1); }
+    if (n == _AW_LINES_OF && last == _AW_LINES_LAST) { return _AW_LINE_COUNT; }
+    if (_AW_LINES == 0) { _AW_LINES = alloc(8 * 2 * (_ABACUS_MAX_HISTORY + 1)); }
+    if (_AW_LINES == 0) { return 0; }
+    _AW_LINES_OF = n;
+    _AW_LINES_LAST = last;
+    _AW_LINE_COUNT = 0;
+    var day[24];
+    var before[24];
+    store8(&before, 0);
+    var i = n - 1;
+    while (i >= 0) {
+        abacus_entry_date(AW_TZ, abacus_history_at(h, i), &day);
+        if (streq(&day, &before) == 0) {
+            store64(_AW_LINES + 8 * _AW_LINE_COUNT, 0 - 1 - i);
+            _AW_LINE_COUNT = _AW_LINE_COUNT + 1;
+            memcpy(&before, &day, 24);
+        }
+        store64(_AW_LINES + 8 * _AW_LINE_COUNT, i);
+        _AW_LINE_COUNT = _AW_LINE_COUNT + 1;
+        i = i - 1;
+    }
+    return _AW_LINE_COUNT;
+}
+fn aw_line_at(i) { return load64(_AW_LINES + 8 * i); }
+
+# Gives a list `n` lines, by adding or taking away at its end.
+fn aw_list_lines(lst, n, draw) {
+    var has = dh_list_count(lst);
+    while (has > n) {
+        # The last one is kept beside the list, for when it grows again.
+        var row = dh_widget_last_child(lst);
+        dh_widget_remove(row);
+        store64(row + DH_W_NEXT_SIBLING, 0);
+        _aw_spare_keep(row);
+        has = has - 1;
+        if (dh_list_selected(lst) >= has) { dh_list_select(lst, 0 - 1); }
+    }
+    while (has < n) {
+        var row = _aw_spare_take();
+        if (row == 0) {
+            # ⚠ To stay: this is called within a frame, whose memory is used again for the next one.
+            var arena = dh_frame_arena_get();
+            dh_frame_arena_set(0);
+            row = dh_canvas_new(draw, 0);
+            dh_frame_arena_set(arena);
+        }
+        if (row == 0) { return has; }
+        dh_canvas_set_draw(row, draw);
+        dh_widget_set_userdata(row, has);
+        dh_widget_set_inert(row, 0);
+        dh_list_add(lst, row);
+        store64(row + DH_W_PREF_H, AW_LINE);
+        has = has + 1;
+    }
+    return has;
+}
+var _AW_SPARE = 0;                # a chain by their userdata
+fn _aw_spare_keep(row) { dh_widget_set_userdata(row, _AW_SPARE); _AW_SPARE = row; return 0; }
+fn _aw_spare_take() {
+    var row = _AW_SPARE;
+    if (row != 0) { _AW_SPARE = dh_widget_userdata(row); }
+    return row;
+}
+
+# The entry behind line `i` of the list, or 0 for a heading or none.
+fn aw_entry_of(h, is_recent, i) {
+    if (i < 0) { return 0; }
+    if (is_recent) {
+        if (i >= aw_recent_count(h)) { return 0; }
+        return abacus_history_at(h, aw_recent_first(h) - i);
+    }
+    if (i >= aw_lines(h)) { return 0; }
+    if (aw_line_at(i) < 0) { return 0; }
+    return abacus_history_at(h, aw_line_at(i));
+}
+
+const AW_CLOCK = 40;              # the width of the last column of the history
+
+# A line with a calculation at the left and its result at the right, and behind that the time if `clock` is 1.
+fn aw_row_draw(row, e, clock) {
+    var x = dh_widget_x(row);
+    var y = dh_widget_y(row);
+    var w = dh_widget_w(row);
+    var h = dh_widget_h(row);
+    var mid = y + h / 2;
+    var lst = dh_widget_parent(row);
+    if (aw_is_ruled()) { aw_fill(x, y, w, 1, dh_theme_line()); }
+    var ink = dh_theme_ink();
+    var mute = dh_theme_mute();
+    var is_chosen = dh_focus_get() == lst && dh_list_selected(lst) == dh_widget_userdata(row);
+    if (is_chosen) {
+        # The list has painted the accent below it.
+        ink = dh_theme_on_accent();
+        mute = ink;
+    } elif (aw_is_hovered(row)) {
+        aw_round(x, y, w, h, aw_corner(), dh_theme_widget(), dh_theme_line(), 1);
+        mute = ink;
+    }
+    var left = x + AW_INSET;
+    var right = x + w - AW_INSET / 2;
+    if (clock) {
+        var time[8];
+        abacus_entry_clock(AW_TZ, e, &time);
+        aw_text_end(AW_SANS, &time, right, mid, AW_SMALL, mute);
+        right = right - AW_CLOCK;
+    }
+    # Without its exponent or unit a result is another one, so the input gives way.
+    var result = aw_short(aw_cstr(abacus_entry_result(e)));
+    result = aw_fit(AW_MONO, result, AW_BODY, right - left - 2 * AW_GAP);
+    var begins = aw_text_end(AW_MONO, result, right, mid, AW_BODY, ink);
+    var input = aw_fit(AW_MONO, aw_cstr(abacus_entry_input(e)), AW_BODY, begins - AW_GAP - left);
+    var ends = left + aw_text(AW_MONO, input, left, mid, AW_BODY, mute);
+    # What leads the eye through a wide line where no hairline does, at the foot of the texts, because between them it
+    # would be a minus.
+    if (aw_is_ruled() == 0 && w > 800) {
+        aw_fill(ends + AW_PAD, mid + 5, begins - ends - 2 * AW_PAD, 1, dh_theme_line());
+    }
+    return 0;
+}
+
+# The heading of a day, nearer to its entries than to those above.
+fn aw_day_draw(row, e) {
+    var x = dh_widget_x(row);
+    if (aw_is_ruled()) { aw_fill(x, dh_widget_y(row), dh_widget_w(row), 1, dh_theme_line()); }
+    var day[24];
+    abacus_entry_date(AW_TZ, e, &day);
+    return aw_text(AW_SANS, &day, x + AW_INSET, aw_middle(row) + AW_PAD / 2, AW_SMALL, dh_theme_mute());
+}

@@ -1,0 +1,67 @@
+# shot.cyr — a picture of the window without a desktop, for the README and for looking at a change.
+#
+#   shot <file.ppm> <width> <height> <theme> <calculator|converter|history> [text to calculate or value] [function]
+#
+# The history is made up, at times that do not change, and nothing is read or written but the fonts and the picture.
+include "src/lib.cyr"
+include "src/window/lib.cyr"
+
+fn number(s) {
+    var n = 0;
+    while (load8(s) >= 48 && load8(s) <= 57) { n = n * 10 + load8(s) - 48; s = s + 1; }
+    return n;
+}
+
+fn entry(h, input, result, secs) { return _abacus_history_add(h, str_from(input), str_from(result), secs, 0); }
+
+fn main() {
+    alloc_init();
+    args_init();
+    if (argc() < 6) { eprint("shot <file.ppm> <width> <height> <theme> <view> [text] [function]\n", 67); return 2; }
+    var h = abacus_history_new(100);
+    var noon = 1798545600;                                                     # 2026-12-29 12:00 UTC
+    entry(h, "convert 26.2188 miles to km", "26.2188 mi = 42.1950684672 km", noon - 90000);
+    entry(h, "x = 15% of 200", "30", noon - 89000);
+    entry(h, "2^64", "1.84467440737096e19", noon - 5000);
+    entry(h, "6.626e-34 * 3e8", "1.9878e-25", noon - 4000);
+    entry(h, "binomial(100, 50)", "1.00891344545564e29", noon - 3000);
+    entry(h, "(1250 + 349.99 + 87.5) * 1.0825 - 15% of 1250 + 12.5 * sqrt(2)", "1656.88559452966", noon - 60);
+    var app = abacus_app_new(abacus_config_default(), h);
+    aw_theme(argv(4));
+    aw_fonts();
+    aw_new(app);
+    var text = "";
+    if (argc() > 6) { text = argv(6); }
+    if (streq(argv(5), "converter") == 1) {
+        abacus_app_show(app, ABACUS_VIEW_CONVERTER);
+        abacus_field_set(abacus_app_get(app, ABACUS_APP_VALUE), text);
+        var f = abacus_fault_new();
+        store64(app + ABACUS_APP_FROM, abacus_unit_find(f, "mile"));
+        store64(app + ABACUS_APP_TO, abacus_unit_find(f, "kilometer"));
+        abacus_app_convert(app);
+        _aw_fresh(AW_VALUE);
+    } else {
+        abacus_field_set(abacus_app_get(app, ABACUS_APP_INPUT), text);
+        abacus_app_evaluate(app);
+        _aw_fresh(AW_INPUT);
+        if (streq(argv(5), "history") == 1) { abacus_app_show(app, ABACUS_VIEW_HISTORY); }
+    }
+    if (argc() > 7) {
+        abacus_field_set(abacus_app_get(app, ABACUS_APP_PLOT_INPUT), argv(7));
+        abacus_app_plot(app);
+        _aw_fresh(AW_PLOT);
+    }
+    var sds = sd_surface_new(number(argv(2)), number(argv(3)));
+    if (sds == 0) { return 1; }
+    aw_frame(sds);
+    var at = clock_now_ns();
+    aw_frame(sds);
+    var took = (clock_now_ns() - at) / 1000;
+    var buf[32];
+    var n = _abacus_format_int(took, &buf);
+    eprint(&buf, n);
+    eprint(" us for a frame\n", 16);
+    return sd_surface_write_ppm(sds, argv(1)) < 0;
+}
+var r = main();
+sys_exit_group(r);

@@ -1,0 +1,370 @@
+# look.tcyr — that everything in the window is seen, in every size, theme and view. Each of these held in the Rust
+# version.
+include "tests/desk.cyr"
+
+fn t_the_plot_is_on_screen_in_every_view() {
+    var size = 0;
+    while (size < 2) {
+        var entries = 0;
+        while (entries <= 200) {
+            var view = 0;
+            while (view < 3) {
+                var app = u_app_with(entries);
+                u_plot(app, "x");
+                u_open(app, 800 - 280 * size, 560 - 180 * size);
+                abacus_app_show(app, view);
+                u_frame();
+                var i = u_find("f(x) = x");
+                assert(i >= 0 && u_is_seen(i) == 1 && U_MID[i] < U_H - 80, "the title of the plot");
+                view = view + 1;
+            }
+            entries = entries + 200;
+        }
+        size = size + 1;
+    }
+    return 0;
+}
+
+fn t_extreme_functions_can_be_plotted() {
+    var list = "6.02e23|6.02e23*x|1e18 + x|20!|1e300|-1e300|1e307*x|1.7e307*x|1e-300*x|0|5|0.1 + 1e-17*x|tan(x)|x^300|x!|";
+    var one[40];
+    var at = 0;
+    while (load8(list + at) != 0) {
+        var n = 0;
+        while (load8(list + at) != 124) { store8(&one + n, load8(list + at)); n = n + 1; at = at + 1; }
+        store8(&one + n, 0);
+        at = at + 1;
+        var app = u_app();
+        assert_eq(u_plot(app, &one), 1, &one);
+        u_open(app, 800, 560);
+        u_move(400, 460);
+        assert(u_find_from("x = ") >= 0, "and read off");
+        # Something of it is on the screen, unless a graph is all points of whole numbers.
+        var ink = 0;
+        var i = 0;
+        while (i < U_W * U_H) {
+            if ((load32(sd_surface_pixels(U_SDS) + 4 * i) & 0xFFFFFF) == 0x00E5FF) { ink = ink + 1; }
+            i = i + 1;
+        }
+        assert(ink > 60, &one);
+        # Nor is anything lost far in or far out.
+        u_wheel(2);
+        u_wheel(10);
+        u_wheel(0 - 20);
+        u_wheel(0 - 20);
+    }
+    return 0;
+}
+
+fn t_every_theme_paints_its_ground() {
+    var names = "mudra-dark|mudra-light|shanta-dark|shanta-light|";
+    var one[20];
+    var at = 0;
+    while (load8(names + at) != 0) {
+        var n = 0;
+        while (load8(names + at) != 124) { store8(&one + n, load8(names + at)); n = n + 1; at = at + 1; }
+        store8(&one + n, 0);
+        at = at + 1;
+        aw_theme(&one);
+        t_same(rupa_theme_name(rupa_theme_active()), &one, "the theme");
+        u_open(u_app(), 1920, 1080);
+        var px = sd_surface_pixels(U_SDS);
+        assert_eq(load32(px) & 0xFFFFFF, dh_theme_bg(), "from the first corner");
+        assert_eq(load32(px + 4 * (1920 * 1080 - 1)) & 0xFFFFFF, dh_theme_bg(), "to the last");
+        # What is to be read can be read: the contrast of WCAG 2
+        var ground = 0;
+        while (ground < 3) {
+            var g = dh_theme_bg();
+            if (ground == 1) { g = dh_theme_panel(); }
+            if (ground == 2) { g = dh_theme_widget(); }
+            assert(f64_ge(contrast(dh_theme_ink(), g), 4.5) == 1, "text");
+            assert(f64_ge(contrast(dh_theme_mute(), g), 4.5) == 1, "secondary text");
+            assert(f64_ge(contrast(dh_theme_alert(), g), 4.5) == 1, "errors");
+            ground = ground + 1;
+        }
+        assert(f64_ge(contrast(dh_theme_on_accent(), dh_theme_accent()), 4.5) == 1, "text on the accent");
+    }
+    aw_theme("no such theme");
+    t_same(rupa_theme_name(rupa_theme_active()), "mudra-dark", "else the default one");
+    return 0;
+}
+
+fn luminance(rgb): f64 {
+    var sum: f64 = 0.0;
+    var i = 0;
+    while (i < 3) {
+        var v: f64 = f64_div(f64_from((rgb >> (16 - 8 * i)) & 255), 255.0);
+        if (f64_le(v, 0.04045) == 1) { v = f64_div(v, 12.92); }
+        else { v = f64_pow(f64_div(f64_add(v, 0.055), 1.055), 2.4); }
+        var k: f64 = 0.2126;
+        if (i == 1) { k = 0.7152; }
+        if (i == 2) { k = 0.0722; }
+        sum = f64_add(sum, f64_mul(k, v));
+        i = i + 1;
+    }
+    return f64_add(sum, 0.05);
+}
+
+fn contrast(a, b): f64 {
+    var x = luminance(a);
+    var y = luminance(b);
+    return f64_div(f64_max(x, y), f64_min(x, y));
+}
+
+# As long as a result gets.
+var LONG = "-1.23456789012345e-100";
+
+fn t_no_text_is_cut_or_leaves_the_window() {
+    var sizes: i64[8];
+    sizes[0] = 520; sizes[1] = 380; sizes[2] = 800; sizes[3] = 560;
+    sizes[4] = 1100; sizes[5] = 680; sizes[6] = 1920; sizes[7] = 1080;
+    var list = "sin(x) * x|x + 1000|1e-300*x|tan(x)|x^2 * 1234|";
+    var s = 0;
+    # The bitmap font is a third wider, and in the smallest window there is not the room.
+    if (AW_SANS == 0) { s = 1; }
+    while (s < 4) {
+        var one[40];
+        var at = 0;
+        while (load8(list + at) != 0) {
+            var n = 0;
+            while (load8(list + at) != 124) { store8(&one + n, load8(list + at)); n = n + 1; at = at + 1; }
+            store8(&one + n, 0);
+            at = at + 1;
+            var app = u_app_with(40);
+            u_push(app, t_repeat("9+", 200, "1"), LONG);
+            u_plot(app, &one);
+            u_open(app, sizes[2 * s], sizes[2 * s + 1]);
+            var view = 0;
+            while (view < 3) {
+                abacus_app_show(app, view);
+                u_frame();
+                # Without its exponent a result is another one: the input gives way.
+                if (view != ABACUS_VIEW_CONVERTER) { assert(u_shown(LONG), "a long result is whole"); }
+                var step = 0;
+                while (step < 2) {
+                    var i = 0;
+                    while (i < U_N) {
+                        if (u_is_seen(i) == 0) { assert_eq(i, 0 - 1, U_TEXT[i]); }
+                        i = i + 1;
+                    }
+                    u_move(U_W / 2, U_H / 3);
+                    u_wheel(0 - 1);
+                    step = step + 1;
+                }
+                assert(y_labels() >= 2, "two numbers at the y axis");
+                view = view + 1;
+            }
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+# How many numbers stand at the left of the plane.
+fn y_labels() {
+    var n = 0;
+    var i = 0;
+    while (i < U_N) {
+        if (U_EM[i] == AW_SMALL && U_X[i] + U_WIDE[i] == AG_X - AW_PAD && U_MID[i] >= AG_Y) { n = n + 1; }
+        i = i + 1;
+    }
+    return n;
+}
+
+# Wherever the plot is dragged to, with long numbers at both axes.
+fn t_labels_do_not_leave_the_card_of_the_plot() {
+    var app = u_app();
+    u_plot(app, "x");
+    u_open(app, 520, 380);
+    var x = dh_widget_x(AW_GRAPH) + dh_widget_w(AW_GRAPH) / 2;
+    var y = dh_widget_y(AW_GRAPH) + dh_widget_h(AW_GRAPH) / 2;
+    u_move(x, y);
+    var i = 0;
+    while (i < 6) { u_wheel(8); i = i + 1; }
+    u_feed(POINTER_BTN, 1, 1);
+    var step = 0;
+    while (step < 12) {
+        u_move(x - 8 * step, y + 3 * step);
+        var longest = 0;
+        i = 0;
+        while (i < U_N) {
+            if (U_MID[i] >= dh_widget_y(AW_GRAPH)) {
+                if (u_is_seen(i) == 0) { assert_eq(i, 0 - 1, U_TEXT[i]); }
+                if (U_X[i] >= dh_widget_x(AW_GRAPH) && strlen(U_TEXT[i]) > longest) { longest = strlen(U_TEXT[i]); }
+            }
+            i = i + 1;
+        }
+        assert(longest > 6, "long numbers");
+        step = step + 1;
+    }
+    u_feed(POINTER_BTN, 1, 0);
+    return 0;
+}
+
+# Also what has nothing to break at.
+fn t_an_error_is_seen_where_the_answer_would_be() {
+    var size = 0;
+    while (size < 2) {
+        var app = u_app();
+        u_open(app, 800 - 280 * size, 560 - 180 * size);
+        abacus_field_set(u_field(app, ABACUS_APP_INPUT), t_repeat("x", 4000, ""));
+        _aw_fresh(AW_INPUT);
+        u_press(U_ENTER, 0);
+        var i = u_find_from("Unknown variable");
+        assert(i >= 0, "why there is no answer");
+        if (i >= 0) {
+            assert_eq(u_is_seen(i), 1, "seen");
+            assert(U_MID[i] > dh_widget_y(AW_INPUT) + dh_widget_h(AW_INPUT), "below the field");
+        }
+        var n = 0;
+        var elided = 0;
+        i = 0;
+        while (i < U_N) {
+            if (u_is_seen(i) == 0) { assert_eq(i, 0 - 1, "a row that is cut"); }
+            elided = elided + u_is_elided(i);
+            i = i + 1;
+        }
+        assert(elided >= 1, "with an ellipsis for the rest");
+        size = size + 1;
+    }
+    return 0;
+}
+
+# Of every unit, with 15 digits and beside a plot, together with all categories.
+fn t_a_conversion_is_seen_whole_in_the_smallest_window() {
+    if (AW_SANS == 0) { return 0; }
+    var app = u_app();
+    u_plot(app, "x");
+    u_open(app, 520, 380);
+    abacus_app_show(app, ABACUS_VIEW_CONVERTER);
+    var end = dh_widget_y(AW_GRAPH);
+    var c = 0;
+    while (c < 18) {
+        abacus_app_category(app, c);
+        var i = 0;
+        while (i < _AW_UNIT_N[c]) {
+            # The second is as long as the numbers that are results.
+            var value = "123456.789012345";
+            if (i % 2 == 1) { value = "123456789012345.5e-100"; }
+            abacus_field_set(u_field(app, ABACUS_APP_VALUE), value);
+            store64(app + ABACUS_APP_FROM, load64(_AW_UNIT_AT[c] + 8 * (_AW_UNIT_N[c] - 1)));
+            store64(app + ABACUS_APP_TO, load64(_AW_UNIT_AT[c] + 8 * i));
+            assert_eq(abacus_app_convert(app), 1, "a conversion");
+            u_frame();
+            var short = aw_short(u_converted(app));
+            var at = u_find(short);
+            assert(at >= 0, short);
+            if (at >= 0) { assert(u_is_seen(at) == 1 && U_MID[at] < end, short); }
+            assert(u_shown("Viscosity") == 1 && u_shown("Fuel Economy") == 1, "with all categories");
+            # The value is a field's, which writes for itself.
+            var em = dh_widget_text_em(AW_VALUE);
+            assert(aw_width(AW_MONO, value, em) <= dh_widget_w(AW_VALUE), "and the value");
+            i = i + 1;
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
+# A line from far below the plane to far above it is cut where it crosses the edges, and nowhere else.
+fn t_a_line_is_cut_at_the_edges() {
+    var app = u_app();
+    u_plot(app, "x");
+    var p = u_plot_of(app);
+    var points = load64(p + _ABP_POINTS);
+    store64(points, f64_from(0));
+    store64(points + 8, f64_from(0 - 1000));
+    store64(points + 16, f64_from(100));
+    store64(points + 24, f64_from(1100));
+    AG_X0 = 0.0; AG_X1 = 100.0; AG_Y0 = 0.0; AG_Y1 = 100.0;
+    AG_W = 100;
+    AG_H = 100;
+    var turn = 0;
+    while (turn < 2) {
+        var canvas = sd_canvas_new(100, 100);
+        assert_eq(_ag_run(p, 0, 2, canvas, 0.0, 0.0), 1, "one line");
+        # y = 21 x - 1000, so it is at 50 for x = 50 and within the plane from 47.6 to 52.4 only.
+        assert_eq(sd_canvas_coverage_at(canvas, 50, 50) > 200, 1, "through the middle");
+        var y = 0;
+        var wrong = 0;
+        while (y < 100) {
+            var x = 0;
+            while (x < 100) {
+                if (sd_canvas_coverage_at(canvas, x, y) != 0 && (x < 45 || x > 54)) { wrong = wrong + 1; }
+                x = x + 1;
+            }
+            y = y + 1;
+        }
+        assert_eq(wrong, 0, "and nowhere else");
+        # The other way round
+        store64(points + 8, f64_from(1100));
+        store64(points + 24, f64_from(0 - 1000));
+        turn = turn + 1;
+    }
+    return 0;
+}
+
+fn t_a_tiny_window_can_be_shown() {
+    var sizes: i64[8];
+    sizes[0] = 350; sizes[1] = 260; sizes[2] = 100; sizes[3] = 100;
+    sizes[4] = 1; sizes[5] = 1; sizes[6] = 3000; sizes[7] = 40;
+    var s = 0;
+    while (s < 4) {
+        var view = 0;
+        while (view < 3) {
+            var app = u_app_with(3);
+            u_plot(app, "x");
+            u_open(app, sizes[2 * s], sizes[2 * s + 1]);
+            abacus_app_show(app, view);
+            u_frame();
+            u_click(50, 50);
+            u_type("1");
+            u_press(U_TAB, 0);
+            u_wheel(0 - 3);
+            u_size(800, 560);
+            assert(u_shown("f(x) = x"), "and made large again");
+            view = view + 1;
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+# A frame, a key and a motion leave nothing behind but what they are for.
+fn t_a_frame_costs_the_heap_nothing() {
+    var view = 0;
+    while (view < 3) {
+        var app = u_app_with(50);
+        u_plot(app, "sin(x)");
+        u_open(app, 800, 560);
+        abacus_app_show(app, view);
+        var i = 0;
+        while (i < 3) { u_move(400 + i, 300); u_move(400, 450 + i); i = i + 1; }
+        var used = alloc_used();
+        i = 0;
+        while (i < 30) { u_move(300 + i, 150 + 3 * i); u_wheel(0 - 1); u_wheel(1); i = i + 1; }
+        assert_eq(alloc_used() - used, 0, "nothing");
+        view = view + 1;
+    }
+    return 0;
+}
+
+fn main() {
+    t_init();
+    args_init();
+    # With any argument it goes by the bitmap font, as where there is no other.
+    if (argc() < 2) { aw_fonts(); }
+    t_the_plot_is_on_screen_in_every_view();
+    t_extreme_functions_can_be_plotted();
+    t_every_theme_paints_its_ground();
+    t_no_text_is_cut_or_leaves_the_window();
+    t_labels_do_not_leave_the_card_of_the_plot();
+    t_an_error_is_seen_where_the_answer_would_be();
+    t_a_conversion_is_seen_whole_in_the_smallest_window();
+    t_a_line_is_cut_at_the_edges();
+    t_a_tiny_window_can_be_shown();
+    t_a_frame_costs_the_heap_nothing();
+    return t_end();
+}
+var r = main();
+sys_exit_group(r);

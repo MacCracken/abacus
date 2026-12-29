@@ -1,0 +1,448 @@
+# graph.cyr — the graph in its card: the part of the plane that is shown, dragging and zooming it, and drawing it.
+
+# What is shown, and whose it is: of another function or another home the view begins afresh, also after this one was
+# dragged, and so does it when a new value of a variable moves the graph.
+var AG_X0: f64 = 0.0;
+var AG_X1: f64 = 0.0;
+var AG_Y0: f64 = 0.0;
+var AG_Y1: f64 = 0.0;
+var _AG_HOME0: f64 = 0.0;
+var _AG_HOME1: f64 = 0.0;
+var _AG_TEXT = 0;                 # the function that this is the view of
+# The plane's place in the window, from the last layout
+var AG_X = 0;
+var AG_Y = 0;
+var AG_W = 1;
+var AG_H = 1;
+# Where the pointer was when it dragged last, or -1
+var _AG_AT_X = -1;
+var _AG_AT_Y = -1;
+
+const AG_TICKS = 18;              # the height of the numbers below the plane
+
+# The height of the panel in a window of that height.
+fn aw_graph_height(h) {
+    var g = (h * 355 + 500) / 1000;
+    if (g < 144) { return 144; }
+    if (g > 420) { return 420; }
+    return g;
+}
+
+fn _ag_home(app) {
+    var p = abacus_app_get(app, ABACUS_APP_PLOT);
+    AG_X0 = ABACUS_HOME_LOW;
+    AG_X1 = ABACUS_HOME_HIGH;
+    AG_Y0 = abacus_plot_y_low(p);
+    AG_Y1 = abacus_plot_y_high(p);
+    _AG_HOME0 = AG_Y0;
+    _AG_HOME1 = AG_Y1;
+    return 0;
+}
+
+# Before every frame: a graph that is new begins at its home, and one of another range than is seen is sampled again.
+fn aw_graph_sync(app) {
+    var p = abacus_app_get(app, ABACUS_APP_PLOT);
+    if (abacus_plot_is_shown(p) == 0) { return 0; }
+    var text = abacus_app_get(app, ABACUS_APP_PLOT_INPUT);
+    if (_AG_TEXT == 0) { _AG_TEXT = alloc(ABACUS_FIELD); if (_AG_TEXT == 0) { return 0; } store8(_AG_TEXT, 0); }
+    if (streq(_AG_TEXT, text) == 0 || _AG_HOME0 != abacus_plot_y_low(p) || _AG_HOME1 != abacus_plot_y_high(p)) {
+        abacus_field_set(_AG_TEXT, text);
+        _ag_home(app);
+    }
+    if (AG_X0 != abacus_plot_low(p) || AG_X1 != abacus_plot_high(p)) { abacus_app_plot_range(app, AG_X0, AG_X1); }
+    return 1;
+}
+
+# Takes another view, if it is one that can be told into points on both axes.
+fn _ag_take(x0: f64, x1: f64, y0: f64, y1: f64) {
+    if (abacus_plot_can_show(x0, x1) == 0 || abacus_plot_can_show(y0, y1) == 0) { return 0; }
+    AG_X0 = x0; AG_X1 = x1; AG_Y0 = y0; AG_Y1 = y1;
+    return 1;
+}
+
+# Moves the plane by so many px.
+fn aw_graph_drag(dx, dy) {
+    var x: f64 = f64_div(f64_mul(f64_from(dx), f64_sub(AG_X1, AG_X0)), f64_from(AG_W));
+    var y: f64 = f64_div(f64_mul(f64_from(dy), f64_sub(AG_Y1, AG_Y0)), f64_from(AG_H));
+    return _ag_take(f64_sub(AG_X0, x), f64_sub(AG_X1, x), f64_add(AG_Y0, y), f64_add(AG_Y1, y));
+}
+
+# Zooms by `n` detents about a place in the window: a quarter more of the plane for each towards the user.
+fn aw_graph_zoom(px, py, n) {
+    var k: f64 = 1.0;
+    while (n > 0) { k = f64_mul(k, 0.8); n = n - 1; }
+    while (n < 0) { k = f64_mul(k, 1.25); n = n + 1; }
+    var x: f64 = f64_add(AG_X0, f64_div(f64_mul(f64_from(px - AG_X), f64_sub(AG_X1, AG_X0)), f64_from(AG_W)));
+    var y: f64 = f64_sub(AG_Y1, f64_div(f64_mul(f64_from(py - AG_Y), f64_sub(AG_Y1, AG_Y0)), f64_from(AG_H)));
+    return _ag_take(f64_sub(x, f64_mul(f64_sub(x, AG_X0), k)), f64_add(x, f64_mul(f64_sub(AG_X1, x), k)),
+      f64_sub(y, f64_mul(f64_sub(y, AG_Y0), k)), f64_add(y, f64_mul(f64_sub(AG_Y1, y), k)));
+}
+
+# What the pointer does to the graph. The wheel zooms with Ctrl and without: aethersafha keeps what is done with Ctrl.
+fn aw_graph_event(app, w, ev) {
+    var kind = dh_event_kind(ev);
+    if (kind == POINTER_BTN && dh_event_a(ev) == 1) {
+        _AG_AT_X = 0 - 1;
+        if (dh_event_b(ev) == 1) {
+            if (dh_click_count() == 2) { _ag_home(app); return 1; }
+            _AG_AT_X = dh_pointer_x();
+            _AG_AT_Y = dh_pointer_y();
+        }
+        return 1;
+    }
+    if (kind == POINTER_MOVE) {
+        if (_dh_press == w && _AG_AT_X >= 0) {
+            aw_graph_drag(dh_pointer_x() - _AG_AT_X, dh_pointer_y() - _AG_AT_Y);
+            _AG_AT_X = dh_pointer_x();
+            _AG_AT_Y = dh_pointer_y();
+        }
+        return 1;                 # the cross follows it
+    }
+    if (kind == POINTER_SCROLL) {
+        aw_graph_zoom(dh_pointer_x(), dh_pointer_y(), dh_event_a(ev));
+        return 1;
+    }
+    return 0;
+}
+
+# ---- drawing ----
+
+# From the plane to px of it.
+fn _ag_px(v: f64, low: f64, high: f64, length): f64 {
+    return f64_mul(f64_div(f64_sub(v, low), f64_sub(high, low)), f64_from(length));
+}
+
+# The widest number at the y axis, or 0, with the lines of its grid at `lines`: first, digit, power, and how many.
+fn _ag_y_grid(lines) {
+    var least = AG_H / 5;
+    if (least > 32) { least = 32; }
+    var n = abacus_grid_lines(AG_Y0, AG_Y1, f64_from(AG_H), f64_from(least), lines);
+    store64(lines + 24, n);
+    var widest = 0;
+    var i = 0;
+    var buf[48];
+    while (i < n) {
+        _ag_label(lines, i, AG_Y0, AG_Y1, &buf);
+        var w = aw_width(AW_MONO, &buf, AW_SMALL);
+        if (w > widest) { widest = w; }
+        i = i + 1;
+    }
+    return widest;
+}
+
+# The number at line i of a grid, and where that is.
+fn _ag_label(lines, i, low: f64, high: f64, buf): f64 {
+    var v = abacus_grid_line(load64(lines) + i, load64(lines + 8), load64(lines + 16));
+    var step = abacus_grid_line(1, load64(lines + 8), load64(lines + 16));
+    abacus_axis_label(v, step, f64_max(f64_abs(low), f64_abs(high)), buf);
+    return v;
+}
+
+# The graph in the box of `w`, the card.
+fn aw_graph_draw(app, w) {
+    var x = dh_widget_x(w);
+    var y = dh_widget_y(w);
+    var wide = dh_widget_w(w);
+    var high = dh_widget_h(w);
+    aw_card(x, y, wide, high);
+    var axis = x + AW_INSET;
+    var right = x + wide - AW_INSET / 2;
+
+    # Its title
+    var text = abacus_app_get(app, ABACUS_APP_PLOT_INPUT);
+    var n = strlen(text);
+    while (n > 0 && _abacus_blank(text, n) > 0) { var b = _abacus_blank(text, n); text = text + b; n = n - b; }
+    while (n > 0 && _abacus_blank(text + n - 1, 1) > 0) { n = n - 1; }
+    var title = dh_falloc(n + 8);
+    if (title == 0) { return 0; }
+    memcpy(title, "f(x) = ", 7);
+    memcpy(title + 7, text, n);
+    store8(title + 7 + n, 0);
+    var top = y + AW_GAP;
+    aw_text(AW_MONO, aw_fit(AW_MONO, title, AW_BODY, right - axis), axis, top + AW_ROW / 2, AW_BODY, dh_theme_ink());
+
+    # The plane. The numbers of the y axis hang in the inset; where they need more room, the plane gives way.
+    AG_Y = top + AW_ROW + AW_GAP * 3 / 4;
+    AG_H = y + high - AW_GAP / 2 - AG_TICKS - AG_Y;
+    if (AG_H < 1) { AG_H = 1; }
+    var rows: i64[4];
+    var widest = _ag_y_grid(&rows);
+    AG_X = x + widest + AW_PAD + AW_PAD / 2;
+    if (AG_X < axis) { AG_X = axis; }
+    AG_W = right - AG_X;
+    if (AG_W < 1) { AG_W = 1; return 0; }
+
+    var buf[48];
+    var line = dh_theme_line();
+    var mute = dh_theme_mute();
+    var i = 0;
+    while (i < load64(&rows + 24)) {
+        var v: f64 = _ag_label(&rows, i, AG_Y0, AG_Y1, &buf);
+        var at = AG_H - f64_to(f64_round(_ag_px(v, AG_Y0, AG_Y1, AG_H)));
+        aw_fill(AG_X, AG_Y + at, AG_W, 1, line);
+        # Not in the corner where the axes meet
+        if (at < AG_H - AW_PAD) { aw_text_end(AW_MONO, &buf, AG_X - AW_PAD, AG_Y + at, AW_SMALL, mute); }
+        i = i + 1;
+    }
+    var cols: i64[4];
+    n = abacus_grid_lines(AG_X0, AG_X1, f64_from(AG_W), 72.0, &cols);
+    var free = x;
+    i = 0;
+    while (i < n) {
+        var v: f64 = _ag_label(&cols, i, AG_X0, AG_X1, &buf);
+        var at = AG_X + f64_to(f64_round(_ag_px(v, AG_X0, AG_X1, AG_W)));
+        aw_fill(at, AG_Y, 1, AG_H, line);
+        var half = aw_width(AW_MONO, &buf, AW_SMALL) / 2;
+        # Not beyond the card, and not into its neighbour
+        if (at - half >= free + AW_PAD / 2 && at + half <= x + wide - AW_PAD / 2) {
+            aw_text(AW_MONO, &buf, at - half, AG_Y + AG_H + AG_TICKS / 2 + 1, AW_SMALL, mute);
+            free = at + half;
+        }
+        i = i + 1;
+    }
+
+    # The axes
+    if (f64_le(AG_Y0, 0.0) == 1 && f64_ge(AG_Y1, 0.0) == 1) {
+        aw_fill(AG_X, AG_Y + AG_H - f64_to(f64_round(_ag_px(0.0, AG_Y0, AG_Y1, AG_H))), AG_W, 1, dh_theme_faint());
+    }
+    if (f64_le(AG_X0, 0.0) == 1 && f64_ge(AG_X1, 0.0) == 1) {
+        aw_fill(AG_X + f64_to(f64_round(_ag_px(0.0, AG_X0, AG_X1, AG_W))), AG_Y, 1, AG_H, dh_theme_faint());
+    }
+    _ag_curves(abacus_app_get(app, ABACUS_APP_PLOT));
+    if (aw_is_hovered(w)) { _ag_cross(abacus_app_get(app, ABACUS_APP_PLOT), x + wide - AW_PAD); }
+    return 1;
+}
+
+# All runs of the graph, as coverage first and then in their colour at once.
+#
+# ⚠ Not by sadish's stroke of a path: that took 32 ms for a sine of 801 points, on a machine where all the rest of a
+# frame takes 5, and a graph is drawn again at every motion of the pointer.
+fn _ag_curves(p) {
+    var x0 = AG_X;
+    var y0 = AG_Y;
+    var x1 = AG_X + AG_W;
+    var y1 = AG_Y + AG_H;
+    if (x0 < AW_CX) { x0 = AW_CX; }
+    if (y0 < AW_CY) { y0 = AW_CY; }
+    if (x1 > AW_CX + AW_CW) { x1 = AW_CX + AW_CW; }
+    if (y1 > AW_CY + AW_CH) { y1 = AW_CY + AW_CH; }
+    if (x1 <= x0 || y1 <= y0) { return 0; }
+    var before = sd_alloc_set(&dh_falloc);
+    var canvas = sd_canvas_new(x1 - x0, y1 - y0);
+    if (canvas != 0) {
+        # From the plane to the canvas, which is what is seen of it
+        var ox = f64_from(AG_X - x0);
+        var oy = f64_from(AG_Y - y0);
+        var run = 0;
+        while (run < abacus_plot_runs(p)) {
+            var from = abacus_plot_run(p, run);
+            var end = abacus_plot_run(p, run + 1);
+            _ag_run(p, from, end, canvas, ox, oy);
+            run = run + 1;
+        }
+        _ag_blit(canvas, x0, y0);
+    }
+    sd_alloc_set(before);
+    return 0;
+}
+
+# The coverage in the colour of the graph. Most of it is blank and is passed over, eight px at a time.
+fn _ag_blit(canvas, x0, y0) {
+    var w = sd_canvas_width(canvas);
+    var color = dh_theme_accent();
+    var y = 0;
+    while (y < sd_canvas_height(canvas)) {
+        var row = sd_canvas_coverage(canvas) + y * sd_canvas_stride(canvas);
+        var x = 0;
+        while (x < w) {
+            if (x + 8 <= w && load64(row + x) == 0) { x = x + 8; }
+            else {
+                if (load8(row + x) != 0) { aw_blend(x0 + x, y0 + y, color, load8(row + x)); }
+                x = x + 1;
+            }
+        }
+        y = y + 1;
+    }
+    return 0;
+}
+
+# Draws a run, by at most four points for each px of the width: the first and the last of those in one column, and the
+# lowest and the highest between them. How many lines that were; a single point is a disc.
+fn _ag_run(p, from, end, canvas, ox: f64, oy: f64) {
+    if (end - from == 1) {
+        var px: f64 = _ag_px(abacus_plot_x(p, from), AG_X0, AG_X1, AG_W);
+        var py: f64 = f64_sub(f64_from(AG_H), _ag_px(abacus_plot_y(p, from), AG_Y0, AG_Y1, AG_H));
+        if (f64_ge(px, -4.0) == 0 || f64_le(px, f64_from(AG_W + 4)) == 0) { return 0; }
+        if (f64_ge(py, -4.0) == 0 || f64_le(py, f64_from(AG_H + 4)) == 0) { return 0; }
+        aw_round(AG_X + f64_to(f64_round(px)) - 3, AG_Y + f64_to(f64_round(py)) - 3, 7, 7, 3, dh_theme_accent(),
+          dh_theme_accent(), 1);
+        return 0;
+    }
+    _AG_CANVAS = canvas; _AG_OX = ox; _AG_OY = oy; _AG_LINES = 0; _AG_HAS = 0;
+    var i = from;
+    while (i < end) {
+        var col = _ag_column(p, i);
+        var low = i;
+        var high = i;
+        var last = i;
+        while (last + 1 < end && _ag_column(p, last + 1) == col) {
+            last = last + 1;
+            if (f64_lt(abacus_plot_y(p, last), abacus_plot_y(p, low)) == 1) { low = last; }
+            if (f64_gt(abacus_plot_y(p, last), abacus_plot_y(p, high)) == 1) { high = last; }
+        }
+        _ag_to(p, i);
+        var second = high;
+        if (low < high) { _ag_to(p, low); } else { second = low; _ag_to(p, high); }
+        _ag_to(p, second);
+        _ag_to(p, last);
+        i = last + 1;
+    }
+    return _AG_LINES;
+}
+
+fn _ag_column(p, i) {
+    var x: f64 = _ag_px(abacus_plot_x(p, i), AG_X0, AG_X1, AG_W);
+    if (f64_lt(x, -1.0) == 1) { return 0 - 1; }
+    if (f64_gt(x, f64_from(AG_W)) == 1) { return AG_W; }
+    return f64_to(f64_floor(x));
+}
+
+var _AG_CANVAS = 0;
+var _AG_OX: f64 = 0.0;
+var _AG_OY: f64 = 0.0;
+var _AG_LINES = 0;
+var _AG_HAS = 0;                  # there is a point before
+var _AG_PX: f64 = 0.0;
+var _AG_PY: f64 = 0.0;
+
+# A line to point i, or what is seen of it: a value may be 1e300, and that is cut off here, on the line itself.
+fn _ag_to(p, i) {
+    var x: f64 = f64_add(_ag_px(abacus_plot_x(p, i), AG_X0, AG_X1, AG_W), _AG_OX);
+    var y: f64 = f64_add(f64_sub(f64_from(AG_H), _ag_px(abacus_plot_y(p, i), AG_Y0, AG_Y1, AG_H)), _AG_OY);
+    if (_AG_HAS == 0) { _AG_PX = x; _AG_PY = y; _AG_HAS = 1; return 0; }
+    if (x == _AG_PX && y == _AG_PY) { return 0; }
+    var ax: f64 = _AG_PX;
+    var ay: f64 = _AG_PY;
+    var bx: f64 = x;
+    var by: f64 = y;
+    _AG_PX = x;
+    _AG_PY = y;
+    var low: f64 = -8.0;
+    var high: f64 = f64_from(AG_H + 8);
+    if (f64_lt(ay, low) == 1 && f64_lt(by, low) == 1) { return 0; }
+    if (f64_gt(ay, high) == 1 && f64_gt(by, high) == 1) { return 0; }
+    # x at the edge, from the end that is nearer to it
+    var slope: f64 = f64_div(f64_sub(bx, ax), f64_sub(by, ay));
+    if (f64_lt(ay, low) == 1) { ax = f64_add(ax, f64_mul(f64_sub(low, ay), slope)); ay = low; }
+    if (f64_gt(ay, high) == 1) { ax = f64_add(ax, f64_mul(f64_sub(high, ay), slope)); ay = high; }
+    if (f64_lt(by, low) == 1) { bx = f64_add(bx, f64_mul(f64_sub(low, by), slope)); by = low; }
+    if (f64_gt(by, high) == 1) { bx = f64_add(bx, f64_mul(f64_sub(high, by), slope)); by = high; }
+    _ag_line(ax, ay, bx, by);
+    _AG_LINES = _AG_LINES + 1;
+    return 1;
+}
+
+# A line 2 px wide with round ends, into the coverage: each px has as much as its middle is nearer than 1.5 px, and
+# where lines meet the larger of theirs. Along its longer side, and across only as far as it is wide.
+fn _ag_line(ax: f64, ay: f64, bx: f64, by: f64) {
+    var dx: f64 = f64_sub(bx, ax);
+    var dy: f64 = f64_sub(by, ay);
+    var square: f64 = f64_add(f64_mul(dx, dx), f64_mul(dy, dy));
+    var is_steep = f64_gt(f64_abs(dy), f64_abs(dx)) == 1;
+    # u goes along and v across
+    var au: f64 = ax; var av: f64 = ay; var du: f64 = dx; var dv: f64 = dy;
+    var end_u = sd_canvas_width(_AG_CANVAS);
+    var end_v = sd_canvas_height(_AG_CANVAS);
+    if (is_steep) { au = ay; av = ax; du = dy; dv = dx; var k = end_u; end_u = end_v; end_v = k; }
+    var slope: f64 = 0.0;
+    if (f64_eq(du, 0.0) == 0) { slope = f64_div(dv, du); }
+    var from = f64_to(f64_floor(f64_sub(f64_min(au, f64_add(au, du)), 2.0)));
+    var to = f64_to(f64_ceil(f64_add(f64_max(au, f64_add(au, du)), 2.0)));
+    if (from < 0) { from = 0; }
+    if (to > end_u) { to = end_u; }
+    var cover = sd_canvas_coverage(_AG_CANVAS);
+    var stride = sd_canvas_stride(_AG_CANVAS);
+    var u = from;
+    while (u < to) {
+        # Past an end the line is a disc about that end.
+        var mu: f64 = f64_add(f64_from(u), 0.5);
+        var near: f64 = f64_max(f64_min(mu, f64_max(au, f64_add(au, du))), f64_min(au, f64_add(au, du)));
+        var centre: f64 = f64_add(av, f64_mul(f64_sub(near, au), slope));
+        # 1.5 px across, and at 45 degrees 1.5 * sqrt(2) of them
+        var v = f64_to(f64_floor(f64_sub(centre, 2.2)));
+        var last = f64_to(f64_ceil(f64_add(centre, 2.2)));
+        if (v < 0) { v = 0; }
+        if (last > end_v) { last = end_v; }
+        while (v < last) {
+            var pu: f64 = f64_sub(mu, au);
+            var pv: f64 = f64_sub(f64_add(f64_from(v), 0.5), av);
+            var t: f64 = 0.0;
+            if (f64_gt(square, 0.0) == 1) {
+                t = f64_max(0.0, f64_min(1.0, f64_div(f64_add(f64_mul(pu, du), f64_mul(pv, dv)), square)));
+            }
+            var eu: f64 = f64_sub(pu, f64_mul(t, du));
+            var ev: f64 = f64_sub(pv, f64_mul(t, dv));
+            var a: f64 = f64_sub(1.5, f64_sqrt(f64_add(f64_mul(eu, eu), f64_mul(ev, ev))));
+            if (f64_gt(a, 0.0) == 1) {
+                var c = f64_to(f64_mul(f64_min(a, 1.0), 255.0));
+                var at = cover + v * stride + u;
+                if (is_steep) { at = cover + u * stride + v; }
+                if (load8(at) < c) { store8(at, c); }
+            }
+            v = v + 1;
+        }
+        u = u + 1;
+    }
+    return 0;
+}
+
+# A cross at the pointer, or at the point of the graph that is near it, and what x and y are there.
+fn _ag_cross(p, right) {
+    var px = dh_pointer_x() - AG_X;
+    var py = dh_pointer_y() - AG_Y;
+    if (px < 0 || py < 0 || px >= AG_W || py >= AG_H) { return 0; }
+    var x: f64 = f64_add(AG_X0, f64_div(f64_mul(f64_from(px), f64_sub(AG_X1, AG_X0)), f64_from(AG_W)));
+    var y: f64 = f64_sub(AG_Y1, f64_div(f64_mul(f64_from(py), f64_sub(AG_Y1, AG_Y0)), f64_from(AG_H)));
+    var nearest: f64 = 256.0;     # 16 px, squared
+    var is_on = 0;
+    var i = 0;
+    while (i < abacus_plot_points(p)) {
+        var dx: f64 = f64_sub(_ag_px(abacus_plot_x(p, i), AG_X0, AG_X1, AG_W), f64_from(px));
+        if (f64_lt(f64_abs(dx), 16.0) == 1) {
+            var at: f64 = f64_sub(f64_from(AG_H), _ag_px(abacus_plot_y(p, i), AG_Y0, AG_Y1, AG_H));
+            var dy: f64 = f64_sub(at, f64_from(py));
+            var d: f64 = f64_add(f64_mul(dx, dx), f64_mul(dy, dy));
+            if (f64_lt(d, nearest) == 1) {
+                nearest = d;
+                is_on = 1;
+                x = abacus_plot_x(p, i);
+                y = abacus_plot_y(p, i);
+            }
+        }
+        i = i + 1;
+    }
+    if (is_on) {
+        px = f64_to(f64_round(_ag_px(x, AG_X0, AG_X1, AG_W)));
+        py = AG_H - f64_to(f64_round(_ag_px(y, AG_Y0, AG_Y1, AG_H)));
+    }
+    var mute = dh_theme_mute();
+    aw_fill(AG_X + px, AG_Y, 1, AG_H, mute);
+    aw_fill(AG_X, AG_Y + py, AG_W, 1, mute);
+    # As many digits as tell one px from the next
+    var text[128];
+    memcpy(&text, "x = ", 4);
+    var n = 4 + _ag_short(x, f64_div(f64_sub(AG_X1, AG_X0), f64_from(AG_W)), &text + 4);
+    memcpy(&text + n, "  y = ", 6);
+    n = n + 6;
+    n = n + _ag_short(y, f64_div(f64_sub(AG_Y1, AG_Y0), f64_from(AG_H)), &text + n);
+    var wide = aw_width(AW_MONO, &text, AW_SMALL);
+    var tx = AG_X + px + AW_PAD;
+    var ty = AG_Y + py - AW_SMALL_ROW / 2 - AW_PAD / 2;
+    if (tx + wide > right) { tx = AG_X + px - AW_PAD - wide; }
+    if (tx < AG_X) { tx = AG_X; }
+    if (ty < AG_Y + AW_SMALL_ROW / 2) { ty = AG_Y + py + AW_SMALL_ROW / 2 + AW_PAD / 2; }
+    aw_fill(tx - 3, ty - AW_SMALL_ROW / 2, wide + 6, AW_SMALL_ROW, dh_theme_panel());
+    return aw_text(AW_MONO, &text, tx, ty, AW_SMALL, dh_theme_ink());
+}
+
+fn _ag_short(v: f64, step: f64, buf) { return abacus_axis_label(v, step, f64_abs(v), buf); }

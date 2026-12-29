@@ -1,0 +1,585 @@
+# window.tcyr — what a user does in the window, and what is seen then. Each of these held in the Rust version, whose
+# tests/ui.rs has them for egui; what needs a clipboard comes back with it.
+include "tests/desk.cyr"
+
+fn t_typing_starts_in_the_calculator_and_enter_keeps_the_focus() {
+    var app = u_app();
+    u_open(app, 800, 560);
+    u_type("2+3");
+    u_press(U_ENTER, 0);
+    t_same(u_result(app), "5", "the answer");
+    assert(u_shown("5"), "which is seen");
+    u_type("0");
+    t_same(u_field(app, ABACUS_APP_INPUT), "2+30", "typing goes on");
+    t_same(u_result(app), "", "5 is not 2+30");
+    return 0;
+}
+
+fn t_the_plot_field_can_be_used_before_the_calculator() {
+    var app = u_app();
+    u_open(app, 800, 560);
+    u_click_widget(AW_PLOT);
+    u_type("x*2");
+    t_same(u_field(app, ABACUS_APP_PLOT_INPUT), "x*2", "the function");
+    t_same(u_field(app, ABACUS_APP_INPUT), "", "nothing in the calculator");
+    assert_eq(abacus_plot_runs(u_plot_of(app)), 1, "one line");
+    assert(u_shown("f(x) = x*2"), "with its title");
+    return 0;
+}
+
+# A field takes one byte more than an expression may have. What is left of it would be another expression.
+fn t_a_text_that_is_too_long_is_refused() {
+    var app = u_app();
+    u_open(app, 800, 560);
+    var long = t_repeat("12.50 + ", 600, "1");
+    abacus_field_set(u_field(app, ABACUS_APP_INPUT), long);
+    _aw_fresh(AW_INPUT);
+    dh_focus_set(AW_INPUT);
+    u_press(U_ENTER, 0);
+    t_same(u_result(app), "", "no answer");
+    assert_eq(abacus_fault_code(u_field(app, ABACUS_APP_ERROR)), ABACUS_ERR_TOO_LONG, "it is too long");
+    # Nor does more of it go in by the keys.
+    u_type("+9");
+    assert(strlen(u_field(app, ABACUS_APP_INPUT)) <= ABACUS_MAX_INPUT + 1, "the field ends");
+    u_plot(app, long);
+    u_frame();
+    assert_eq(abacus_plot_is_shown(u_plot_of(app)), 0, "no graph of it either");
+    assert(u_find_from("The expression is too long") >= 0 || u_find_from("Expression") >= 0, "and why");
+    return 0;
+}
+
+fn t_without_the_plotter_there_is_no_field_for_it() {
+    var config = abacus_config_default();
+    store64(config + 24, 0);
+    var app = abacus_app_new(config, abacus_history_new(1));
+    u_open(app, 800, 560);
+    assert_eq(u_find("Plot f(x)"), 0 - 1, "no field");
+    u_press(U_TAB, 0);
+    u_press(U_TAB, 0);
+    assert(dh_focus_get() != AW_PLOT, "and no key goes there");
+    u_open(u_app(), 800, 560);
+    assert(u_shown("Plot f(x)"), "with one there is");
+    return 0;
+}
+
+fn t_typing_goes_on_behind_a_reused_calculation() {
+    var view = 0;
+    while (view < 3) {
+        var app = u_app_with(3);
+        u_push(app, "1000/8", "125");
+        u_open(app, 800, 560);
+        u_type("2+3");
+        abacus_app_show(app, view);
+        u_frame();
+        u_click_on("1000/8");
+        u_type("+1");
+        t_same(u_field(app, ABACUS_APP_INPUT), "1000/8+1", "behind what was clicked");
+        view = view + 2;
+    }
+    return 0;
+}
+
+fn t_views_scroll_on_their_own() {
+    var app = u_app_with(150);
+    u_open(app, 520, 380);
+    abacus_app_show(app, ABACUS_VIEW_HISTORY);
+    u_frame();
+    u_move(300, 250);
+    var i = 0;
+    while (i < 5) { u_wheel(0 - 2); i = i + 1; }
+    assert_eq(u_find("149 + 1"), 0 - 1, "the newest is out of sight");
+    abacus_app_show(app, ABACUS_VIEW_CONVERTER);
+    u_frame();
+    assert(u_shown("Unit Converter"), "the next view begins at its top");
+    return 0;
+}
+
+# A dragged plot shows the function there, and a new expression begins afresh.
+fn t_the_plot_follows_the_view() {
+    var app = u_app();
+    u_plot(app, "x");
+    u_open(app, 800, 560);
+    var p = u_plot_of(app);
+    assert(f64_eq(abacus_plot_x(p, abacus_plot_points(p) - 1), 10.0) == 1, "to 10 at first");
+    u_feed(POINTER_MOVE, 600, 450);
+    u_feed(POINTER_BTN, 1, 1);
+    u_feed(POINTER_MOVE, 450, 450);
+    u_feed(POINTER_MOVE, 300, 460);
+    u_frame();
+    u_feed(POINTER_BTN, 1, 0);
+    u_frame();
+    assert(f64_gt(abacus_plot_x(p, abacus_plot_points(p) - 1), 15.0) == 1, "and beyond where it was dragged to");
+    var was: f64 = AG_Y0;
+    u_move(200, 450);
+    assert(f64_eq(AG_Y0, was) == 1, "but only while it is held");
+    # Twice in a row brings it home.
+    u_feed(POINTER_BTN, 1, 1);
+    u_feed(POINTER_BTN, 1, 0);
+    u_feed(POINTER_BTN, 1, 1);
+    u_feed(POINTER_BTN, 1, 0);
+    u_frame();
+    assert(f64_eq(AG_X1, 10.0) == 1 && f64_eq(AG_X0, -10.0) == 1, "two clicks bring it home");
+    u_wheel(3);
+    assert(f64_lt(f64_sub(AG_X1, AG_X0), 11.0) == 1, "the wheel zooms in");
+    u_plot(app, "x + 50");
+    u_frame();
+    assert(f64_eq(AG_X1, 10.0) == 1, "another function begins at home");
+    # Also one that is as high as the last.
+    u_move(300, 450);
+    u_wheel(3);
+    u_plot(app, "50 + x");
+    u_frame();
+    assert(f64_eq(AG_X1, 10.0) == 1, "at home as well");
+    # The place under the pointer stays where it is.
+    u_move(300, 450);
+    var under: f64 = f64_add(AG_X0, f64_div(f64_mul(f64_from(300 - AG_X), f64_sub(AG_X1, AG_X0)), f64_from(AG_W)));
+    u_wheel(2);
+    var now: f64 = f64_add(AG_X0, f64_div(f64_mul(f64_from(300 - AG_X), f64_sub(AG_X1, AG_X0)), f64_from(AG_W)));
+    assert(f64_lt(f64_abs(f64_sub(now, under)), 0.000001) == 1, "the wheel zooms about the pointer");
+    return 0;
+}
+
+fn t_an_assignment_from_the_history_is_not_repeated() {
+    var app = u_app();
+    u_open(app, 800, 560);
+    u_type("x = 1");
+    u_press(U_ENTER, 0);
+    u_type(" ");
+    abacus_field_set(u_field(app, ABACUS_APP_INPUT), "x = x + 1");
+    _aw_fresh(AW_INPUT);
+    u_press(U_ENTER, 0);
+    t_same(u_result(app), "2", "once");
+    u_click_on("x = x + 1");
+    t_same(u_field(app, ABACUS_APP_INPUT), "x = x + 1", "it is taken back");
+    t_same(u_result(app), "", "without an answer");
+    u_press(0x29, 0);
+    abacus_field_set(u_field(app, ABACUS_APP_INPUT), "x");
+    _aw_fresh(AW_INPUT);
+    u_press(U_ENTER, 0);
+    t_same(u_result(app), "2", "and x is what it was");
+    return 0;
+}
+
+fn t_every_category_can_be_chosen() {
+    var size = 0;
+    while (size < 2) {
+        var app = u_app();
+        abacus_app_show(app, ABACUS_VIEW_CONVERTER);
+        u_open(app, 800 - 280 * size, 560 - 180 * size);
+        abacus_app_show(app, ABACUS_VIEW_CONVERTER);
+        u_frame();
+        var i = 0;
+        while (i < 18) {
+            assert(u_shown(abacus_category_name(i)), abacus_category_name(i));
+            u_click_on(abacus_category_name(i));
+            assert_eq(abacus_app_get(app, ABACUS_APP_CATEGORY), i, "chosen");
+            i = i + 1;
+        }
+        size = size + 1;
+    }
+    return 0;
+}
+
+fn t_a_typed_conversion_is_recorded_once() {
+    var app = u_app();
+    u_open(app, 800, 560);
+    u_click_on("Converter");
+    store64(app + ABACUS_APP_FROM, u_unit("meter"));
+    store64(app + ABACUS_APP_TO, u_unit("kilometer"));
+    u_frame();
+    u_click_widget(AW_VALUE);
+    u_type("1500");
+    t_same(u_converted(app), "1500 m = 1.5 km", "at every key");
+    assert_eq(u_entries(app), 0, "and nothing in the history");
+    u_press(U_ENTER, 0);
+    t_same(u_entry(app, 0), "1500 meter to kilometer", "but when it is complete");
+    # Leaving for another view counts as well.
+    u_type("0");
+    u_click_on("History");
+    assert_eq(u_entries(app), 2, "the next one");
+    # But only once, also if something else was calculated since.
+    u_push(app, "1", "1");
+    u_click_on("Converter");
+    u_click_on("Calculator");
+    assert_eq(u_entries(app), 3, "once");
+    # And so does leaving the field for another one.
+    u_click_on("Converter");
+    u_click_widget(AW_VALUE);
+    u_type("1");
+    u_click_widget(AW_PLOT);
+    assert_eq(u_entries(app), 4, "left for another field");
+    t_same(u_entry(app, 3), "150001 meter to kilometer", "with the number as it was");
+    return 0;
+}
+
+# Chooses a unit from an open list, by the text of its row.
+fn choose(text) {
+    var row = dh_widget_first_child(_dh_combo_list);
+    while (row != 0) {
+        if (streq(dh_widget_text(row), text) == 1) { return u_click_widget(row); }
+        row = dh_widget_next_sibling(row);
+    }
+    return assert(0, text);
+}
+
+fn t_units_are_chosen_from_the_boxes() {
+    var size = 0;
+    while (size < 2) {
+        var app = u_app();
+        u_open(app, 800 - 280 * size, 560 - 180 * size);
+        u_click_on("Converter");
+        u_click_widget(AW_VALUE);
+        u_type("5");
+        u_click_widget(AW_FROM);
+        assert_eq(dh_combo_is_open(AW_FROM), 1, "the list opens");
+        choose("kilometer (km)");
+        assert_eq(u_entries(app), 0, "one unit is no conversion");
+        u_click_widget(AW_TO);
+        choose("mile (mi)");
+        t_same(u_converted(app), "5 km = 3.10685596118667 mi", "two are");
+        t_same(u_entry(app, 0), "5 kilometer to mile", "which is in the history");
+        assert_eq(u_entries(app), 1, "once");
+        size = size + 1;
+    }
+    return 0;
+}
+
+fn conversion(value, from, to) {
+    var app = u_app();
+    abacus_field_set(abacus_app_get(app, ABACUS_APP_VALUE), value);
+    store64(app + ABACUS_APP_FROM, u_unit(from));
+    store64(app + ABACUS_APP_TO, u_unit(to));
+    u_open(app, 800, 560);
+    u_click_on("Converter");
+    abacus_app_convert(app);
+    u_frame();
+    return app;
+}
+
+fn t_another_category_begins_without_units() {
+    var app = conversion("5", "kilometer", "meter");
+    u_click_on("Length");
+    assert_eq(u_entries(app), 0, "the one that is chosen already changes nothing");
+    t_same(u_converted(app), "5 km = 5000 m", "at all");
+    u_click_on("Mass");
+    assert_eq(u_entries(app), 1, "another one leaves the conversion in the history");
+    t_same(u_converted(app), "", "and none on the screen");
+    assert_eq(abacus_app_get(app, ABACUS_APP_FROM), 0, "no unit");
+    assert_eq(dh_combo_selected(AW_FROM), 0 - 1, "in the box either");
+    t_same(u_field(app, ABACUS_APP_VALUE), "5", "but the value");
+    return 0;
+}
+
+fn t_units_can_be_swapped() {
+    var app = conversion("1", "foot", "inch");
+    u_click_on("Swap");
+    t_same(u_converted(app), "1 in = 0.0833333333333333 ft", "the other way");
+    t_same(dh_widget_text(AW_FROM), "inch", "in the boxes too");
+    t_same(dh_widget_text(AW_TO), "foot", "both");
+    return 0;
+}
+
+fn t_an_entry_of_a_list_is_used_again() {
+    var app = u_app_with(3);
+    u_open(app, 800, 560);
+    u_click_on("1 + 1");
+    t_same(u_field(app, ABACUS_APP_INPUT), "1 + 1", "from the recent ones");
+    t_same(u_result(app), "2", "with its answer");
+    app = u_app_with(3);
+    u_open(app, 800, 560);
+    u_click_on("History");
+    u_click_on("0 + 1");
+    assert_eq(abacus_app_get(app, ABACUS_APP_VIEW), ABACUS_VIEW_CALCULATOR, "from the history, in the calculator");
+    t_same(u_result(app), "1", "with its answer");
+    return 0;
+}
+
+fn t_typing_starts_in_the_calculator_whenever_it_is_shown() {
+    var app = u_app_with(3);
+    u_open(app, 800, 560);
+    u_click_on("History");
+    u_click(dh_widget_x(AW_NAV[0]) + 20, dh_widget_y(AW_NAV[0]) + 5);
+    u_type("7");
+    t_same(u_field(app, ABACUS_APP_INPUT), "7", "there");
+    return 0;
+}
+
+# The file cannot take the place of a directory.
+fn t_a_history_that_is_not_saved_says_so() {
+    var dir = t_dir();
+    var h = abacus_history_load(dir, 10);
+    var path = _abacus_join(dir, "history.json");
+    sys_mkdir(path, 448);
+    var app = abacus_app_new(abacus_config_default(), h);
+    u_push(app, "1 + 1", "2");
+    u_open(app, 520, 380);
+    abacus_app_show(app, ABACUS_VIEW_HISTORY);
+    u_frame();
+    var i = u_find_from("Could not save the history: ");
+    assert(i >= 0, "it says so");
+    if (i >= 0) { assert_eq(u_is_seen(i), 1, "where it is seen"); }
+    sys_rmdir(path);
+    u_push(app, "2 + 2", "4");
+    u_frame();
+    assert_eq(u_find_from("Could not save"), 0 - 1, "until it is saved");
+    return 0;
+}
+
+fn t_deleting_the_history_is_confirmed() {
+    var app = u_app_with(3);
+    u_open(app, 800, 560);
+    u_click_on("History");
+    assert(u_shown("3 entries"), "how many");
+    u_click_on("Clear");
+    assert_eq(u_entries(app), 3, "Clear only asks");
+    assert(u_shown("Delete all entries?"), "this");
+    u_click_on("Keep");
+    assert_eq(u_entries(app), 3, "Keep keeps them");
+    u_click_on("Clear");
+    u_click_on("Delete");
+    assert_eq(u_entries(app), 0, "Delete does not");
+    assert(u_shown("No history yet"), "which is said");
+    assert_eq(u_find("Clear"), 0 - 1, "and there is nothing to clear");
+    # A second Enter does not delete: Keep is what Clear was, and has its focus.
+    app = u_app_with(3);
+    u_open(app, 800, 560);
+    u_click_on("History");
+    dh_focus_set(AW_CLEAR);
+    u_press(U_ENTER, 0);
+    assert(u_shown("Delete all entries?"), "Enter asks as well");
+    u_press(U_ENTER, 0);
+    assert_eq(u_entries(app), 3, "and the second one keeps them");
+    assert_eq(u_find("Delete all entries?"), 0 - 1, "and asks no more");
+    return 0;
+}
+
+# A heading for every two entries.
+fn t_keys_reach_every_entry_and_go_back() {
+    var app = u_app();
+    var h = abacus_app_get(app, ABACUS_APP_HISTORY);
+    var i = 0;
+    while (i < 60) {
+        var a[32];
+        var k = _abacus_format_int(i, &a);
+        memcpy(&a + k, " + 1", 5);
+        _abacus_history_add(h, str_from(&a), str_from("1"), 1798545600 + i / 2 * 86400 + i % 2, 0);
+        i = i + 1;
+    }
+    u_open(app, 520, 380);
+    u_click_on("History");
+    # On from the button: the three views, the plot, Clear, and the list
+    var tabs = 0;
+    while (dh_focus_get() != AW_HISTORY && tabs < 9) { u_press(U_TAB, 0); tabs = tabs + 1; }
+    assert(dh_focus_get() == AW_HISTORY, "a list can be reached");
+    i = 59;
+    while (i >= 0) {
+        assert_eq(chosen(h), i, "down to the next entry, over the days");
+        if (i > 0) { u_press(U_DOWN, 0); }
+        i = i - 1;
+    }
+    i = 0;
+    while (i < 60) {
+        assert_eq(chosen(h), i, "and up again");
+        if (i < 59) { u_press(U_UP, 0); }
+        i = i + 1;
+    }
+    # Out of sight it keeps its place, for the keys to go on from there.
+    u_move(300, 250);
+    u_wheel(0 - 9);
+    u_press(U_DOWN, 0);
+    assert_eq(chosen(h), 58, "from where it was");
+    u_press(U_ENTER, 0);
+    t_same(u_field(app, ABACUS_APP_INPUT), "58 + 1", "Enter uses it");
+    assert(dh_focus_get() == AW_INPUT, "and typing goes on there");
+    return 0;
+}
+
+# The number of the entry that has the keys, if its line is seen.
+fn chosen(h) {
+    var e = aw_entry_of(h, 0, dh_list_selected(AW_HISTORY));
+    if (e == 0) { return 0 - 1; }
+    if (u_shown(str_cstr(abacus_entry_input(e))) == 0) { return 0 - 2; }
+    var i = 0;
+    while (i < abacus_history_count(h)) { if (abacus_history_at(h, i) == e) { return i; } i = i + 1; }
+    return 0 - 3;
+}
+
+fn t_the_menu_shows_every_unit() {
+    var app = u_app();
+    u_open(app, 520, 380);
+    u_click_on("Converter");
+    u_click_on("Data Size");
+    u_click_widget(AW_TO);
+    assert_eq(dh_combo_is_open(AW_TO), 1, "open");
+    assert_eq(dh_list_count(_dh_combo_list), _AW_UNIT_N[4], "all of them");
+    # From the keys as well, to the last
+    u_press(0x4D, 0);
+    u_press(U_ENTER, 0);
+    # By its symbol, where the name is too wide
+    if (streq(dh_widget_text(AW_TO), "PiB") == 0) { t_same(dh_widget_text(AW_TO), "pebibyte", "the last one"); }
+    assert_eq(dh_combo_is_open(AW_TO), 0, "closed");
+    return 0;
+}
+
+fn t_scrolling_does_not_take_the_focus() {
+    var app = u_app();
+    u_plot(app, "x");
+    u_open(app, 520, 380);
+    u_click_on("Converter");
+    store64(app + ABACUS_APP_FROM, u_unit("meter"));
+    store64(app + ABACUS_APP_TO, u_unit("kilometer"));
+    u_frame();
+    u_click_widget(AW_VALUE);
+    u_type("15");
+    u_wheel(0 - 1);
+    assert(_AW_SCROLL > 0, "it has moved");
+    u_type("00");
+    u_press(U_ENTER, 0);
+    t_same(u_entry(app, 0), "1500 meter to kilometer", "typing goes on");
+    return 0;
+}
+
+fn t_lists_can_be_scrolled_to_their_ends() {
+    var view = 0;
+    while (view < 3) {
+        var app = u_app_with(15);
+        u_plot(app, "x");
+        u_open(app, 520, 380);
+        abacus_app_show(app, view);
+        u_frame();
+        var last = "5 + 1";
+        if (view == 1) { last = "nautical mile"; }
+        if (view == 2) { last = "0 + 1"; }
+        assert_eq(u_shown(last), 0, "the last one is below");
+        u_move(300, dh_widget_y(AW_GRAPH) - 30);
+        u_wheel(0 - 40);
+        assert_eq(u_shown(last), 1, last);
+        u_wheel(40);
+        assert_eq(u_shown(last), 0, "and back");
+        view = view + 1;
+    }
+    return 0;
+}
+
+# And not the view it was first shown in, where the graph is no more.
+fn t_the_plot_shows_the_new_value_of_a_variable() {
+    var app = u_app();
+    abacus_field_set(u_field(app, ABACUS_APP_PLOT_INPUT), "x + a");
+    u_open(app, 800, 560);
+    u_type("a = 0");
+    u_press(U_ENTER, 0);
+    assert(u_shown("0"), "around 0");
+    assert(dh_focus_get() == AW_INPUT, "a plot that appears does not take the focus");
+    u_press(0x2A, 0);
+    u_type("1000");
+    u_press(U_ENTER, 0);
+    assert(u_shown("1000"), "around 1000");
+    return 0;
+}
+
+# The first click in the history shows the calculator, with other entries below it.
+fn t_the_second_click_of_two_uses_nothing_else() {
+    var view = 0;
+    while (view < 3) {
+        var i = 6;
+        while (i < 12) {
+            var app = u_app_with(12);
+            u_open(app, 800, 560);
+            abacus_app_show(app, view);
+            u_frame();
+            var name[32];
+            var k = _abacus_format_int(i, &name);
+            memcpy(&name + k, " + 1", 5);
+            var at = u_find(&name);
+            assert(at >= 0, &name);
+            var x = U_X[at] + 5;
+            var y = U_MID[at];
+            _AW_USED_AT = 0;
+            var n = 0;
+            while (n < 2) {
+                u_feed(POINTER_MOVE, x, y);
+                u_feed(POINTER_BTN, 1, 1);
+                u_frame();
+                u_feed(POINTER_BTN, 1, 0);
+                u_frame();
+                n = n + 1;
+            }
+            t_same(u_field(app, ABACUS_APP_INPUT), &name, "the one that was hit");
+            u_type("0");
+            assert_eq(strlen(u_field(app, ABACUS_APP_INPUT)), k + 5, "and typing goes on");
+            i = i + 1;
+        }
+        view = view + 2;
+    }
+    return 0;
+}
+
+fn t_a_click_moves_no_entry_from_under_the_pointer() {
+    var app = u_app_with(15);
+    u_push(app, "7 / 0.5", "14");
+    u_open(app, 800, 560);
+    var names = "12 + 1|9 + 1|12 + 1|7 / 0.5|";
+    # Without an answer at first, then beside one, and in a list that has gained entries
+    var y0 = U_MID[u_find("7 / 0.5")];
+    var y1 = U_MID[u_find("12 + 1")];
+    var y2 = U_MID[u_find("9 + 1")];
+    var one[16];
+    var at = 0;
+    while (load8(names + at) != 0) {
+        var n = 0;
+        while (load8(names + at) != 124) { store8(&one + n, load8(names + at)); n = n + 1; at = at + 1; }
+        store8(&one + n, 0);
+        at = at + 1;
+        u_click_on(&one);
+        t_same(u_field(app, ABACUS_APP_INPUT), &one, "used");
+        assert_eq(U_MID[u_find("7 / 0.5")], y0, "in its place");
+        assert_eq(U_MID[u_find("12 + 1")], y1, "in its place");
+        assert_eq(U_MID[u_find("9 + 1")], y2, "in its place");
+    }
+    # They are on top as soon as the pointer has left.
+    u_move(300, 20);
+    assert_eq(u_count("12 + 1"), 3, "the new ones");
+    # Or the calculator
+    u_click_on("9 + 1");
+    abacus_app_show(app, ABACUS_VIEW_HISTORY);
+    u_frame();
+    u_move(300, 20);
+    abacus_app_show(app, ABACUS_VIEW_CALCULATOR);
+    u_frame();
+    assert(u_count("9 + 1") >= 2, "again");
+    return 0;
+}
+
+fn main() {
+    t_init();
+    args_init();
+    # With any argument it goes by the bitmap font, as where there is no other.
+    if (argc() < 2) { aw_fonts(); }
+    t_typing_starts_in_the_calculator_and_enter_keeps_the_focus();
+    t_the_plot_field_can_be_used_before_the_calculator();
+    t_a_text_that_is_too_long_is_refused();
+    t_without_the_plotter_there_is_no_field_for_it();
+    t_typing_goes_on_behind_a_reused_calculation();
+    t_views_scroll_on_their_own();
+    t_the_plot_follows_the_view();
+    t_an_assignment_from_the_history_is_not_repeated();
+    t_every_category_can_be_chosen();
+    t_a_typed_conversion_is_recorded_once();
+    t_units_are_chosen_from_the_boxes();
+    t_another_category_begins_without_units();
+    t_units_can_be_swapped();
+    t_an_entry_of_a_list_is_used_again();
+    t_typing_starts_in_the_calculator_whenever_it_is_shown();
+    t_a_history_that_is_not_saved_says_so();
+    t_deleting_the_history_is_confirmed();
+    t_keys_reach_every_entry_and_go_back();
+    t_the_menu_shows_every_unit();
+    t_scrolling_does_not_take_the_focus();
+    t_lists_can_be_scrolled_to_their_ends();
+    t_the_plot_shows_the_new_value_of_a_variable();
+    t_the_second_click_of_two_uses_nothing_else();
+    t_a_click_moves_no_entry_from_under_the_pointer();
+    return t_end();
+}
+var r = main();
+sys_exit_group(r);

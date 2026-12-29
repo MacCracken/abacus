@@ -59,9 +59,16 @@ tag = "0.13.1"
 modules = ["dist/dhancha.cyr"]
 optional = true
 
+# The window itself, on Wayland and on aethersafha alike.
+[deps.cylander]
+git = "https://github.com/MacCracken/cylander.git"
+tag = "0.1.0"
+modules = ["dist/cylander.cyr"]
+optional = true
+
 [features]
 default = ["window"]
-window = ["sadish", "rupa", "rekha", "kashi", "setu", "dhancha"]
+window = ["sadish", "rupa", "rekha", "kashi", "setu", "dhancha", "cylander"]
 
 [test]
 stdlib = ["assert", "fs", "bench"]

@@ -1,0 +1,6 @@
+# lib.cyr — the window, beside src/lib.cyr, which knows nothing of it.
+include "src/window/look.cyr"
+include "src/window/graph.cyr"
+include "src/window/rows.cyr"
+include "src/window/window.cyr"
+include "src/window/shell.cyr"

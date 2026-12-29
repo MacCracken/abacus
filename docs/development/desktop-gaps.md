@@ -5,7 +5,7 @@ rekha 1.3.1, agnos 1.59.0. Nothing was run on AGNOS.
 
 ## Closed: what stood in the way of a first window
 
-dhancha 0.13.1, released on 2026-12-28, has five of the six. abacus is pinned to it.
+dhancha 0.13.1, released on 2026-12-28, has five of the six, and cylander the sixth. abacus 1.0.0 is built on both.
 
 | Was missing | Now |
 |---|---|
@@ -14,7 +14,7 @@ dhancha 0.13.1, released on 2026-12-28, has five of the six. abacus is pinned to
 | The loop of a program that keeps its widgets, and the wheel and arrow keys to lists | `dh_loop_run`, over any desktop that a *source* describes |
 | A box to choose a unit from | `dh_combo_new` |
 | Text in more than one size, its width, an ellipsis | `dh_widget_set_text_em`, `dh_text_width`, `dh_text_fit`, `dh_widget_set_elide` |
-| A Wayland front end | [cylander](https://github.com/MacCracken/cylander): one window over Wayland and setu, for all programs. 0.1.0 is written and not released; a text field of dhancha's took a key through it |
+| A Wayland front end | [cylander](https://github.com/MacCracken/cylander): one window over Wayland and setu, for all programs. 0.1.0, released on 2026-12-28 |
 
 ## Missing, and a first window can do without
 
@@ -29,6 +29,17 @@ dhancha 0.13.1, released on 2026-12-28, has five of the six. abacus is pinned to
 | Local time and a home for each user on AGNOS | Times in UTC, marked so; files in `/.abacus` | aethersafha (SH2, SH5), agnos |
 | Fractions of a wheel step, pointer shapes, pointer leave, key repeat from the desktop | Whole steps, one arrow; repeat in the program | setu, aethersafha |
 | A screen reader, HiDPI scale, input methods, keyboards other than US | Nothing. The Rust version had the first two, through egui | All of them |
+
+## Found while building the window
+
+| What | What abacus does | Where it belongs |
+|---|---|---|
+| Every letter's outline is made anew for every frame: 0.2 ms for a short text, 17 ms for a list | Keeps the coverage of each letter (`look.cyr`), the same px but where two touch | dhancha |
+| `sd_canvas_stroke_path` takes 32 ms for a curve of 801 points | A line of its own (`graph.cyr`), 1 ms | sadish |
+| `sd_fill_rect` writes px by px, a third of a frame at 1920 × 1080 | Copies the first row | sadish |
+| A hint is in the font and size of its field, so a large field cuts it | Draws its own | dhancha |
+| A widget made while a frame is drawn is lost with the frame's memory | Leaves the arena for it | dhancha, a word in its docs |
+| setu does not compile for Windows | The feature `window`, left out where the bits are compared | setu |
 
 ## Small, and known how
 
@@ -46,7 +57,7 @@ that AGNOS has without a GPU.
 
 1. Wayland lives in a library that every program can take up, cylander, and not in abacus.
 2. dhancha's parts came first, as its 0.13.1.
-3. The first window ships without a clipboard and without Ctrl chords. The clipboard is abacus 3.1.0; its first step is a
+3. The first window ships without a clipboard and without Ctrl chords. The clipboard is abacus 1.1.0; its first step is a
    message of setu's.
 
 ## To decide

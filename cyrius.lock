@@ -1,4 +1,5 @@
 commit	9cca9fff2ed5d7a924b2617830f6999640f25ee2	abaco	https://github.com/MacCracken/abaco.git	2.11.0
+commit	e2d806d854a013e53c86027dfed54048f0608808	cylander	https://github.com/MacCracken/cylander.git	0.1.0
 commit	582b9e984deb5a57c6bc1ef75d8d090a0cbe28a6	dhancha	https://github.com/MacCracken/dhancha.git	0.13.1
 commit	e175547e2b8ceb80739cb3ac4ad7c7236a669213	kashi	https://github.com/MacCracken/kashi.git	1.5.0
 commit	5d83b7addf6de3a1a3bd75a2f8b0ebe1b00cd94e	rekha	https://github.com/MacCracken/rekha.git	1.3.1
@@ -23,6 +24,7 @@ ef9668aa1fdbe57f295a33213764a09891404c7d7f4d076493cb6068e6305363  lib/assert.cyr
 ca93499db0defde616415b0d954a7b3e61bf90fa354f1388fd18836712c06e76  lib/chrono.cyr
 a47ac3f57dbb406f1f66b3dc40a90b96b759e3864fc5f4a0b08652f03985d93b  lib/chrono_tz.cyr
 60f616c687f93b0430f91efdc59c5dc5af56f76de4d0ebddda9bf40690983894  lib/cpuid.cyr
+391bd3c570349067e274fa4c97f1eb5222e7d1b391e48384180f97da9b5e4bc6  lib/cylander.cyr
 192b88ef434865277dc2e70d92f6a0bc8ba2a246bb6a1abb60a6450c5b13469b  lib/dhancha.cyr
 45fc153273a88a03bcf6e7f76454904871ddbc007971a6dd183bb66b686c85e2  lib/float_text.cyr
 143f3e4d393cd040898c91e92178fbb8588400ab89ac97573264cf9018f2b869  lib/fmt.cyr

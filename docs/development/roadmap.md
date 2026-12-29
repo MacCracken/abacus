@@ -1,12 +1,13 @@
 # Roadmap
 
-## 3.0.0: the window
+## After 1.0.0
 
-On dhancha 0.13.1 for the widgets and [cylander](https://github.com/MacCracken/cylander) for the window, so on aethersafha
-first and on Wayland second. Nothing is in the way but cylander's release: [desktop-gaps.md](desktop-gaps.md). With it go
-one line in aethersafha's launcher, one in agnos's `stage-tools.sh`, and the recipe in zugot.
+- **Try it on AGNOS, and on a Wayland desktop with a screen.** So far it has run against aethersafha's protocol and against
+  libwayland-server, both in tests.
+- One line in aethersafha's launcher, one in agnos's `stage-tools.sh`, and the recipe in zugot, which still builds the Rust
+  version. They need the release.
 
-## 3.1.0: the clipboard
+## 1.1.0: the clipboard
 
 A message in setu, its handling in aethersafha, then cylander on both desktops, then copy and paste in dhancha's text field.
 

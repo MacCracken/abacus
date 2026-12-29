@@ -1,0 +1,547 @@
+# look.cyr — how the window looks: the colours of rupa, the sizes and distances, the fonts, and what is drawn with
+# them.
+#
+# Colours are asked of the theme that is set, at every draw (dh_theme_*). `accent` is a mark and never a colour to read:
+# on the light grounds text in it has a contrast of 2.3 to 3.6. It fills, underlines and outlines. `faint` is below 3.2
+# everywhere and only for ornament.
+
+enum AwSize {
+    AW_SMALL = 12;                # captions, times and the numbers at an axis
+    AW_BODY  = 14;                # everything else that is read
+    AW_LARGE = 20;                # titles
+    AW_PAD   = 8;                 # from the edge of a button or a choice to its text
+    AW_ROW   = 17;                # the height of a row of body text, and of a small one
+    AW_SMALL_ROW = 15;
+    AW_RULE  = 3;                 # what a field's line takes below it
+}
+
+# ---- the distances, for the size that the window has ----
+
+var AW_GAP = 16;                  # between the parts of a view
+var AW_INSET = 40;                # from the left edge of a card or a list to the axis that all text begins at; the seal
+# and the labels of the y axis hang in it. At the right it is half as much.
+var AW_LINE = 28;                 # the height of a field, a button and a line of a list
+var AW_FIELD = 20;                # the size of what is being calculated
+var AW_ANSWER = 48;               # the size of the answer to it, at most
+var AW_SIDEBAR = 152;
+var AW_TABLE = 14;                # the size of text in a table that has to fit into the window
+
+fn aw_distances(w, h) {
+    if (w < 640 || h < 500) {
+        # Near the least size of a window
+        AW_GAP = 8; AW_INSET = 28; AW_LINE = 24; AW_FIELD = 18; AW_ANSWER = 28; AW_SIDEBAR = 104; AW_TABLE = 12;
+        return 0;
+    }
+    if (w < 1100 || h < 680) {
+        # Near that of a new one
+        AW_GAP = 16; AW_INSET = 40; AW_LINE = 28; AW_FIELD = 20; AW_ANSWER = 48; AW_SIDEBAR = 152; AW_TABLE = 14;
+        return 1;
+    }
+    AW_GAP = 24; AW_INSET = 56; AW_LINE = 32; AW_FIELD = 20; AW_ANSWER = 64; AW_SIDEBAR = 200; AW_TABLE = 14;
+    return 2;
+}
+
+# ---- the theme ----
+
+# Sets the theme of that name, or the default one with a warning.
+fn aw_theme(name) {
+    var t = rupa_theme_by_name(name);
+    if (t == 0) {
+        _abacus_warn("no theme has that name, using mudra-dark: ", name, 0);
+        t = rupa_theme_mudra_dark();
+    }
+    if (t == rupa_theme_shanta_light() || streq(rupa_theme_name(t), "shanta-light") == 1) {
+        # rupa has 0x847B6C and 0xB06A3E, which are 3.5 on the ground and below the 4.5 that small text needs.
+        t = rupa_theme_new("shanta-light", 0, rupa_theme_bg(t), rupa_theme_panel(t), rupa_theme_widget(t),
+          rupa_theme_line(t), rupa_theme_ink(t), 0x6E6658, rupa_theme_faint(t), rupa_theme_accent(t), 0x96552D,
+          rupa_theme_held(t), rupa_theme_radius(t), rupa_theme_font(t), rupa_theme_on_accent(t), rupa_theme_scrim(t),
+          rupa_theme_scrim_a(t));
+    }
+    return rupa_theme_set_active(t);
+}
+
+fn aw_radius() { return rupa_theme_radius(rupa_theme_active()); }
+# The corner of a button or a field: that of a card is too round for one.
+fn aw_corner() { return aw_radius() / 2; }
+# MUDRA parts the lines of a list by hairlines, SHANTA by space alone.
+fn aw_is_ruled() { return aw_radius() == 0; }
+
+# ---- the fonts ----
+
+# Of text, and of numbers and expressions. 0 is kashi's bitmap font, in which everything is as wide.
+var AW_SANS = 0;
+var AW_MONO = 0;
+
+# The first of these paths, parted by "|", that has a font which can be used, or 0.
+fn aw_font_of(paths) {
+    var path[256];
+    var at = 0;
+    while (load8(paths + at) != 0) {
+        var n = 0;
+        while (load8(paths + at) != 0 && load8(paths + at) != 124) {
+            if (n < 255) { store8(&path + n, load8(paths + at)); n = n + 1; }
+            at = at + 1;
+        }
+        store8(&path + n, 0);
+        if (load8(paths + at) == 124) { at = at + 1; }
+        var len = 0;
+        var bytes = abacus_file_read(default_alloc(), &path, &len);
+        if (bytes != 0) {
+            var font = rekha_font_open(bytes, len);
+            if (font != 0) { return font; }
+        }
+    }
+    return 0;
+}
+
+# AGNOS has one face, whose digits are all as wide. On Linux the same one is looked for first, where the distributions
+# have it, and one of fixed width for numbers.
+fn aw_fonts() {
+    #ifdef CYRIUS_TARGET_AGNOS
+    AW_SANS = aw_font_of("/fonts/default.ttf");
+    AW_MONO = AW_SANS;
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    AW_SANS = aw_font_of("/usr/share/fonts/liberation/LiberationSans-Regular.ttf"
+      + "|/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+      + "|/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf"
+      + "|/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf"
+      + "|/usr/share/fonts/liberation-fonts/LiberationSans-Regular.ttf"
+      + "|/usr/share/fonts/TTF/DejaVuSans.ttf|/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+      + "|/usr/share/fonts/dejavu/DejaVuSans.ttf|/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf");
+    AW_MONO = aw_font_of("/usr/share/fonts/liberation/LiberationMono-Regular.ttf"
+      + "|/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"
+      + "|/usr/share/fonts/liberation-mono/LiberationMono-Regular.ttf"
+      + "|/usr/share/fonts/liberation-mono-fonts/LiberationMono-Regular.ttf"
+      + "|/usr/share/fonts/liberation-fonts/LiberationMono-Regular.ttf"
+      + "|/usr/share/fonts/TTF/DejaVuSansMono.ttf|/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+      + "|/usr/share/fonts/dejavu/DejaVuSansMono.ttf|/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf");
+    if (AW_MONO == 0) { AW_MONO = AW_SANS; }
+    #endif
+    return AW_SANS != 0;
+}
+
+fn aw_width(font, text, em) { return dh_text_width(font, text, em); }
+
+# The size at which a text fits into `room`, from `most` down to AW_SMALL, in steps so that it does not change with
+# every digit.
+fn aw_fitting(font, text, room, most) {
+    var em = most;
+    while (em > AW_SMALL && aw_width(font, text, em) > room) { em = em - 2; }
+    if (em < AW_SMALL) { return AW_SMALL; }
+    return em;
+}
+
+# `text`, or as much of it as fits with an ellipsis behind it: memory of the frame.
+fn aw_fit(font, text, em, room) {
+    var n = dh_text_fit(font, text, em, room);
+    if (load8(text + n) == 0) { return text; }
+    var p = dh_falloc(n + 4);
+    if (p == 0) { return ""; }
+    memcpy(p, text, n);
+    memcpy(p + n, "\xE2\x80\xA6", 4);
+    return p;
+}
+
+# A Str as a C string: memory of the frame.
+fn aw_cstr(s: Str) {
+    var n = str_len(s);
+    var p = dh_falloc(n + 1);
+    if (p == 0) { return ""; }
+    memcpy(p, str_data(s), n);
+    store8(p + n, 0);
+    return p;
+}
+
+# ---- drawing: onto a surface and inside a clip, which each draw function sets first ----
+
+var AW_ON = 0;
+var AW_CX = 0;
+var AW_CY = 0;
+var AW_CW = 0;
+var AW_CH = 0;
+
+fn aw_onto(sds, x, y, w, h) {
+    AW_ON = sds; AW_CX = x; AW_CY = y; AW_CW = w; AW_CH = h;
+    return 0;
+}
+
+# A rectangle, cut by the clip. The first row px by px and the others as copies of it: a window is mostly ground, and
+# that was a third of what a frame takes.
+fn aw_fill(x, y, w, h, color) {
+    var x1 = x + w;
+    var y1 = y + h;
+    if (x < AW_CX) { x = AW_CX; }
+    if (y < AW_CY) { y = AW_CY; }
+    if (x < 0) { x = 0; }
+    if (y < 0) { y = 0; }
+    if (x1 > AW_CX + AW_CW) { x1 = AW_CX + AW_CW; }
+    if (y1 > AW_CY + AW_CH) { y1 = AW_CY + AW_CH; }
+    if (x1 > sd_surface_width(AW_ON)) { x1 = sd_surface_width(AW_ON); }
+    if (y1 > sd_surface_height(AW_ON)) { y1 = sd_surface_height(AW_ON); }
+    if (x1 <= x || y1 <= y) { return 0; }
+    var stride = sd_surface_stride(AW_ON);
+    var row = sd_surface_pixels(AW_ON) + y * stride + 4 * x;
+    var i = 0;
+    while (i < x1 - x) { store32(row + 4 * i, color | 0xFF000000); i = i + 1; }
+    i = 1;
+    while (i < y1 - y) { memcpy(row + i * stride, row, 4 * (x1 - x)); i = i + 1; }
+    return 0;
+}
+
+fn aw_blend(x, y, color, a) {
+    if (a <= 0 || x < AW_CX || y < AW_CY || x >= AW_CX + AW_CW || y >= AW_CY + AW_CH) { return 0; }
+    if (x < 0 || y < 0 || x >= sd_surface_width(AW_ON) || y >= sd_surface_height(AW_ON)) { return 0; }
+    return sd_fill_rect_blend(AW_ON, x, y, 1, 1, color, a);
+}
+
+# ---- letters, kept: dhancha makes the outline of each one anew for every frame, and that is most of what a frame
+# costs ----
+#
+# A letter stands at a whole px in dhancha, so its coverage is the same wherever it is. It is made once for each font
+# and size, by the same sadish that would draw it, and blended by it: the same px but where two letters touch. Never
+# thrown away: there are some hundred letters in some ten sizes. When there is no more room, dhancha draws.
+
+const _AW_LETTERS = 4096;         # places for them, by font, size and character
+const _AW_LETTERS_MOST = 3000;
+var _AW_LETTER = 0;               # { font, em << 32 | character, coverage or 0 for a blank, its height above the base }
+var _AW_LETTER_N = 0;
+
+# The place of a letter, made if there is none, or 0.
+fn _aw_letter(font, em, cp) {
+    if (_AW_LETTER == 0) {
+        _AW_LETTER = alloc(32 * _AW_LETTERS);
+        if (_AW_LETTER == 0) { return 0; }
+        memset(_AW_LETTER, 0, 32 * _AW_LETTERS);
+    }
+    var key = em << 32 | cp;
+    var at = (font / 8 * 31 + key * 0x9E3779B1 + (key >> 32) * 977) & (_AW_LETTERS - 1);
+    var e = _AW_LETTER + 32 * at;
+    while (load64(e) != 0) {
+        if (load64(e) == font && load64(e + 8) == key) { return e; }
+        at = (at + 1) & (_AW_LETTERS - 1);
+        e = _AW_LETTER + 32 * at;
+    }
+    if (_AW_LETTER_N >= _AW_LETTERS_MOST || em > 80) { return 0; }
+    # As dhancha has it: an em to each side is more than any letter needs.
+    var before = sd_alloc_set(&dh_falloc);
+    var path = rekha_char_to_sdpath(font, cp, (em << 16) / rekha_units_per_em(font), em << 16, em * 2 << 16);
+    var trial = sd_canvas_new(4 * em, 3 * em);
+    sd_canvas_fill_union(trial, path, SD_FILL_NONZERO);
+    sd_alloc_set(before);
+    # What of that is not blank, in memory that stays
+    var x0 = 4 * em; var y0 = 3 * em; var x1 = 0; var y1 = 0;
+    var y = 0;
+    if (trial != 0) {
+        while (y < 3 * em) {
+            var x = 0;
+            while (x < 4 * em) {
+                if (sd_canvas_coverage_at(trial, x, y) != 0) {
+                    if (x < x0) { x0 = x; }
+                    if (x >= x1) { x1 = x + 1; }
+                    if (y < y0) { y0 = y; }
+                    y1 = y + 1;
+                }
+                x = x + 1;
+            }
+            y = y + 1;
+        }
+    }
+    var kept = 0;
+    if (x1 > x0) {
+        before = sd_alloc_set(0);
+        kept = sd_canvas_new(x1 - x0, y1 - y0);
+        sd_alloc_set(before);
+        if (kept == 0) { return 0; }
+        y = y0;
+        while (y < y1) {
+            memcpy(sd_canvas_coverage(kept) + (y - y0) * sd_canvas_stride(kept),
+              sd_canvas_coverage(trial) + y * sd_canvas_stride(trial) + x0, x1 - x0);
+            y = y + 1;
+        }
+    }
+    store64(e, font);
+    store64(e + 8, key);
+    store64(e + 16, kept);
+    # How far its left edge is from where it stands, and its top from the base line
+    store32(e + 24, x0 - em + 4096);
+    store32(e + 28, y0 - 2 * em + 4096);
+    _AW_LETTER_N = _AW_LETTER_N + 1;
+    return e;
+}
+
+# A text whose base line is at `base`, letter by letter: 1, or 0 when dhancha has to draw it, for a clip that cuts it or
+# for want of room.
+fn _aw_letters(font, text, x, base, em, ink) {
+    var y1 = AW_CY + AW_CH;
+    var x1 = AW_CX + AW_CW;
+    if (base - em * 5 / 4 < AW_CY || base + em / 2 > y1 || x - em / 4 < AW_CX) { return 0; }
+    if (x + aw_width(font, text, em) + em / 4 > x1) { return 0; }
+    # Before the first is drawn, because half a text and then all of it would be bolder.
+    var pass = 0;
+    while (pass < 2) {
+        var at = x;
+        var i = 0;
+        var cp[8];
+        while (load8(text + i) != 0) {
+            i = i + dh_text_decode(text, i, &cp);
+            var c = load64(&cp);
+            if (c >= 0) {
+                var e = _aw_letter(font, em, c);
+                if (e == 0) { return 0; }
+                if (pass == 1 && load64(e + 16) != 0) {
+                    sd_canvas_blit_at(load64(e + 16), AW_ON, ink, at + load32(e + 24) - 4096,
+                      base + load32(e + 28) - 4096);
+                }
+                at = at + dh_text_advance(font, c, em);
+            }
+        }
+        pass = pass + 1;
+    }
+    return 1;
+}
+
+# For the tests: when it is set, what is written is told to it as fn(font, text, x, middle, em, is_whole).
+var AW_WITNESS = 0;
+
+# A text from x on, with the middle of its capitals at the height `mid`. How wide it is.
+fn aw_text(font, text, x, mid, em, ink) {
+    if (AW_WITNESS != 0) { fncall6(AW_WITNESS, font, text, x, mid, em, 1); }
+    # dhancha stands a text 2 px above the foot of its box, and capitals are 0.72 of an em high. The bitmap font stands
+    # in the middle by itself.
+    var y = mid - em / 2;
+    if (font != 0) {
+        y = mid + em * 36 / 100 + 2 - em;
+        if (_aw_letters(font, text, x, y + em - 2, em, ink) == 1) { return aw_width(font, text, em); }
+    }
+    dh_draw_text_em(AW_ON, font, text, x - dh_text_inset(font), y, em, AW_CX, AW_CY, AW_CW, AW_CH, ink);
+    return aw_width(font, text, em);
+}
+# A text that ends at `right`. Where it begins.
+fn aw_text_end(font, text, right, mid, em, ink) {
+    var x = right - aw_width(font, text, em);
+    aw_text(font, text, x, mid, em, ink);
+    return x;
+}
+
+# How many bytes of `text` go into a row of `room` px: up to a blank if there is one, and one character at least.
+fn _aw_row(font, text, em, room) {
+    var w = 0;
+    var i = 0;
+    var blank = 0;
+    var cp[8];
+    while (load8(text + i) != 0) {
+        var k = dh_text_decode(text, i, &cp);
+        w = w + dh_text_width_n(font, text + i, k, em);
+        if (w > room && i > 0) {
+            if (blank > 0) { return blank; }
+            return i;
+        }
+        if (load8(text + i) == 32) { blank = i; }
+        i = i + k;
+    }
+    return i;
+}
+
+# Text of `rows` rows at most, the first in the middle of `mid`; the last ends in an ellipsis if there is more. How many
+# rows it has.
+fn aw_message(font, text, x, mid, em, ink, room, rows) {
+    var row = 0;
+    while (load8(text) != 0 && row < rows) {
+        var n = _aw_row(font, text, em, room);
+        if (load8(text + n) != 0 && row == rows - 1) {
+            aw_text(font, aw_fit(font, text, em, room), x, mid, em, ink);
+            return rows;
+        }
+        var p = dh_falloc(n + 1);
+        if (p == 0) { return row; }
+        memcpy(p, text, n);
+        store8(p + n, 0);
+        aw_text(font, p, x, mid, em, ink);
+        text = text + n;
+        while (load8(text) == 32) { text = text + 1; }
+        mid = mid + em + 3;
+        row = row + 1;
+    }
+    return row;
+}
+
+# How much of pixel (i, j) of a corner with this radius is inside it, of 64, when the circle is `less` smaller.
+fn _aw_cover(i, j, r, less) {
+    var in_16ths = 16 * (r - less);
+    var n = 0;
+    var a = 0;
+    while (a < 8) {
+        var b = 0;
+        while (b < 8) {
+            var dx = 16 * r - (16 * i + 2 * a + 1);
+            var dy = 16 * r - (16 * j + 2 * b + 1);
+            if (dx * dx + dy * dy <= in_16ths * in_16ths) { n = n + 1; }
+            b = b + 1;
+        }
+        a = a + 1;
+    }
+    return n;
+}
+
+# A rectangle with round corners, filled, and with a border inside its edge that is `wide` px.
+fn aw_round(x, y, w, h, r, fill, border, wide) {
+    if (w < 1 || h < 1) { return 0; }
+    if (2 * r > w) { r = w / 2; }
+    if (2 * r > h) { r = h / 2; }
+    aw_fill(x + r, y, w - 2 * r, wide, border);
+    aw_fill(x + r, y + h - wide, w - 2 * r, wide, border);
+    aw_fill(x, y + r, wide, h - 2 * r, border);
+    aw_fill(x + w - wide, y + r, wide, h - 2 * r, border);
+    if (r == 0) { return aw_fill(x + wide, y + wide, w - 2 * wide, h - 2 * wide, fill); }
+    aw_fill(x + r, y + wide, w - 2 * r, h - 2 * wide, fill);
+    aw_fill(x + wide, y + r, r - wide, h - 2 * r, fill);
+    aw_fill(x + w - r, y + r, r - wide, h - 2 * r, fill);
+    var j = 0;
+    while (j < r) {
+        var i = 0;
+        while (i < r) {
+            var a = _aw_cover(i, j, r, 0) * 255 / 64;
+            var b = _aw_cover(i, j, r, wide) * 255 / 64;
+            var k = 0;
+            while (k < 4) {
+                var px = x + i;
+                var py = y + j;
+                if ((k & 1) != 0) { px = x + w - 1 - i; }
+                if ((k & 2) != 0) { py = y + h - 1 - j; }
+                aw_blend(px, py, border, a);
+                aw_blend(px, py, fill, b);
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+# The one surface on the ground, for what a view is about.
+fn aw_card(x, y, w, h) { return aw_round(x, y, w, h, aw_radius(), dh_theme_panel(), dh_theme_line(), 1); }
+
+# The bar before a text that stands out from others.
+fn aw_mark(x, mid, color) { return aw_fill(x - AW_PAD / 2 - 2, mid - AW_BODY / 2, 2, AW_BODY, color); }
+
+# ---- what shows the state of a widget ----
+
+# Whether the focus was moved by a key. After a click it is where the pointer is, and there is no need to show it.
+var AW_BY_KEY = 0;
+
+fn aw_has_focus(w) { return AW_BY_KEY == 1 && dh_focus_get() == w; }
+fn aw_is_hovered(w) { return dh_hover_get() == w; }
+
+# The ground of something to click, and the colour of text on it. Buttons and what is chosen have one at rest too.
+fn aw_backdrop(w, is_raised) {
+    var hovered = aw_is_hovered(w);
+    var fill = dh_theme_widget();
+    var border = dh_theme_line();
+    var is_seen = is_raised | hovered;
+    if (hovered && is_raised) { border = dh_theme_ink(); }
+    if (hovered && _dh_press == w) { fill = dh_theme_line(); border = fill; }
+    var wide = 1;
+    if (aw_has_focus(w)) {
+        if (is_seen == 0) { fill = dh_theme_bg(); }
+        border = dh_theme_accent();
+        wide = 2;
+        is_seen = 1;
+    }
+    if (is_seen) {
+        aw_round(dh_widget_x(w), dh_widget_y(w), dh_widget_w(w), dh_widget_h(w), aw_corner(), fill, border, wide);
+    }
+    if (hovered || aw_has_focus(w)) { return dh_theme_ink(); }
+    return dh_theme_mute();
+}
+
+fn aw_middle(w) { return dh_widget_y(w) + dh_widget_h(w) / 2; }
+
+# A button with a text of this colour, in the middle.
+fn aw_button(w, text, color) {
+    aw_backdrop(w, 1);
+    var x = dh_widget_x(w) + (dh_widget_w(w) - aw_width(AW_SANS, text, AW_BODY)) / 2;
+    return aw_text(AW_SANS, text, x, aw_middle(w), AW_BODY, color);
+}
+fn aw_button_width(text) { return aw_width(AW_SANS, text, AW_BODY) + 2 * AW_PAD; }
+
+# One of several things to choose from. A bar marks the chosen one.
+fn aw_choice(w, text, em, is_chosen) {
+    var color = aw_backdrop(w, is_chosen);
+    var x = dh_widget_x(w) + AW_PAD;
+    if (is_chosen) { color = dh_theme_ink(); aw_mark(x, aw_middle(w), dh_theme_accent()); }
+    return aw_text(AW_SANS, text, x, aw_middle(w), em, color);
+}
+
+# The line below a field, which shows its state. It begins where the text does.
+fn aw_field_line(w, is_wrong) {
+    var color = dh_theme_mute();
+    var high = 1;
+    if (aw_is_hovered(w)) { color = dh_theme_ink(); }
+    if (dh_focus_get() == w || dh_combo_is_open(w) == 1) { color = dh_theme_accent(); high = 2; }
+    if (is_wrong) { color = dh_theme_alert(); }
+    var inset = dh_text_inset(AW_SANS);
+    var y = dh_widget_y(w) + dh_widget_h(w) + AW_RULE - high;
+    return aw_fill(dh_widget_x(w) + inset, y, dh_widget_w(w) - inset, high, color);
+}
+
+# What may be written into a field, where it is empty. dhancha would write it in the font and the size of the field,
+# which is too large for it. Behind the cursor, if that stands there.
+fn aw_hint(w, text) {
+    if (load8(dh_widget_text(w)) != 0) { return 0; }
+    var x = dh_widget_x(w) + dh_text_inset(AW_MONO);
+    if (dh_focus_get() == w) { x = x + 3; }
+    var fits = aw_fit(AW_SANS, text, AW_BODY, dh_widget_x(w) + dh_widget_w(w) - x);
+    return aw_text(AW_SANS, fits, x, aw_middle(w), AW_BODY, dh_theme_mute());
+}
+
+# The part of a result that the question does not say already: "3.1 mi" of "5 km = 3.1 mi".
+fn aw_short(text) {
+    var i = 0;
+    var at = 0;
+    while (load8(text + i) != 0) {
+        if (load8(text + i) == 32 && load8(text + i + 1) == 61 && load8(text + i + 2) == 32) { at = i + 3; }
+        i = i + 1;
+    }
+    return text + at;
+}
+
+fn aw_answer_height() { return AW_GAP / 2 + (AW_ANSWER * 6 + 4) / 5; }
+
+# Below a question, from x on, its answer (a Str or 0) or why there is none, and before it an equals sign as the seal.
+# The place is as high without either, so that nothing below it ever moves.
+fn aw_answer(x, y, room, answer, fault) {
+    y = y + AW_GAP / 2;
+    var high = (AW_ANSWER * 6 + 4) / 5;
+    var mid = y + high / 2;
+    var is_wrong = abacus_fault_code(fault) != ABACUS_OK;
+    var seal = dh_theme_line();
+    if (answer != 0) { seal = dh_theme_accent(); }
+    if (is_wrong) { seal = dh_theme_alert(); }
+    # It hangs in the inset and is measured by it: the bars, and the space behind them
+    var bar_w = (AW_INSET * 2 + 2) / 5;
+    var bar_h = (AW_INSET * 3 + 20) / 40;
+    var left = x - AW_INSET / 5 - bar_w;
+    var apart = 3 * bar_h / 2 + 1;
+    aw_fill(left, mid - apart - bar_h / 2, bar_w, bar_h, seal);
+    aw_fill(left, mid + apart - bar_h / 2, bar_w, bar_h, seal);
+    if (is_wrong) {
+        var rows = high / AW_ROW;
+        if (rows > 3) { rows = 3; }
+        var text = abacus_fault_text(fault);
+        # In the middle as a whole, so counted first
+        var n = 0;
+        var rest = text;
+        while (load8(rest) != 0 && n < rows) {
+            rest = rest + _aw_row(AW_SANS, rest, AW_BODY, room);
+            while (load8(rest) == 32) { rest = rest + 1; }
+            n = n + 1;
+        }
+        return aw_message(AW_SANS, text, x, mid - (n - 1) * AW_ROW / 2, AW_BODY, dh_theme_alert(), room, rows);
+    }
+    if (answer == 0) { return 0; }
+    var short = aw_short(aw_cstr(answer));
+    var em = aw_fitting(AW_MONO, short, room, AW_ANSWER);
+    return aw_text(AW_MONO, aw_fit(AW_MONO, short, em, room), x, mid, em, dh_theme_ink());
+}

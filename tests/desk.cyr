@@ -1,0 +1,200 @@
+# desk.cyr — a user without a desktop, for the tests of the window: keys and a pointer that go in as dhancha's loop
+# has them, and what is written in a frame that comes out, with its place.
+include "tests/support.cyr"
+include "src/window/lib.cyr"
+
+var U_SURF = 0;                   # dhancha's surface, and the pixels
+var U_SDS = 0;
+var U_NOW = 0;                    # the clock, which only the user moves
+var U_W = 0;
+var U_H = 0;
+
+# What was written in the last frame: { text, x, middle, em, width, the clip }
+const U_MOST = 250;
+var U_TEXT: i64[250];
+var U_X: i64[250];
+var U_MID: i64[250];
+var U_EM: i64[250];
+var U_WIDE: i64[250];
+var U_CLIP: i64[1000];
+var U_N = 0;
+var U_INK = 0;                    # memory for the texts of one frame
+
+fn u_witness(font, text, x, mid, em, whole) {
+    if (U_N >= U_MOST) { return 0; }
+    var n = strlen(text);
+    if (U_INK + n + 1 > U_BYTES + 262144) { return 0; }
+    memcpy(U_INK, text, n + 1);
+    U_TEXT[U_N] = U_INK;
+    U_INK = U_INK + n + 1;
+    U_X[U_N] = x;
+    U_MID[U_N] = mid;
+    U_EM[U_N] = em;
+    U_WIDE[U_N] = aw_width(font, text, em);
+    store64(&U_CLIP + 32 * U_N, AW_CX);
+    store64(&U_CLIP + 32 * U_N + 8, AW_CY);
+    store64(&U_CLIP + 32 * U_N + 16, AW_CX + AW_CW);
+    store64(&U_CLIP + 32 * U_N + 24, AW_CY + AW_CH);
+    U_N = U_N + 1;
+    return 0;
+}
+var U_BYTES = 0;
+
+# The window of `app` at a size.
+fn u_open(app, w, h) {
+    if (U_BYTES == 0) { U_BYTES = alloc(262144 + 8); aw_theme("mudra-dark"); }
+    AW_WITNESS = &u_witness;
+    dh_reset_input();
+    dh_keys_reset();
+    U_NOW = U_NOW + 100000;
+    _AG_TEXT = 0;
+    U_SURF = dh_surface_new(w, h);
+    dh_surface_set_root(U_SURF, aw_new(app));
+    return u_size(w, h);
+}
+fn u_size(w, h) {
+    if (U_SDS == 0 || w != U_W || h != U_H) { U_SDS = sd_surface_new(w, h); }
+    U_W = w;
+    U_H = h;
+    dh_surface_resize(U_SURF, w, h);
+    return u_frame();
+}
+fn u_frame() {
+    U_N = 0;
+    U_INK = U_BYTES;
+    return aw_frame(U_SDS);
+}
+
+fn u_feed(kind, a, b) {
+    var ev = dh_event_scratch(kind);
+    dh_event_set_payload(ev, a, b);
+    U_NOW = U_NOW + 1;
+    return dh_loop_feed(U_SURF, ev, U_NOW);
+}
+
+# A key of the US keyboard, by its usage, with Shift or without; then a frame.
+fn u_press(usage, shift) {
+    if (shift) { u_feed(KEY, 0xE1, 1); }
+    u_feed(KEY, usage, 1);
+    u_feed(KEY, usage, 0);
+    if (shift) { u_feed(KEY, 0xE1, 0); }
+    return u_frame();
+}
+const U_ENTER = 0x28;
+const U_TAB = 0x2B;
+const U_DOWN = 0x51;
+const U_UP = 0x52;
+
+fn u_type(text) {
+    var plain = "1234567890\x01\x01\x01\x01 -=[]\\\x01;'`,./";                 # usages from 0x1E on
+    var shifted = "!@#$%^&*()\x01\x01\x01\x01\x01_+{}|\x01:\"~<>?";
+    while (load8(text) != 0) {
+        var c = load8(text);
+        var done = 0;
+        if (c >= 97 && c <= 122) { u_press(4 + c - 97, 0); done = 1; }
+        if (c >= 65 && c <= 90) { u_press(4 + c - 65, 1); done = 1; }
+        var i = 0;
+        while (done == 0 && load8(plain + i) != 0) {
+            if (load8(plain + i) == c) { u_press(0x1E + i, 0); done = 1; }
+            elif (load8(shifted + i) == c) { u_press(0x1E + i, 1); done = 1; }
+            i = i + 1;
+        }
+        if (done == 0) { assert(0, "a key for every character"); }
+        text = text + 1;
+    }
+    return 0;
+}
+
+fn u_move(x, y) { u_feed(POINTER_MOVE, x, y); return u_frame(); }
+fn u_click(x, y) {
+    U_NOW = U_NOW + 1000;                                                      # not the second of a double click
+    u_feed(POINTER_MOVE, x, y);
+    u_feed(POINTER_BTN, 1, 1);
+    u_frame();
+    u_feed(POINTER_BTN, 1, 0);
+    return u_frame();
+}
+fn u_wheel(n) { u_feed(POINTER_SCROLL, n, 0); return u_frame(); }
+
+# The number of a text that was written, or -1.
+fn u_find(text) {
+    var i = 0;
+    while (i < U_N) { if (streq(U_TEXT[i], text) == 1) { return i; } i = i + 1; }
+    return 0 - 1;
+}
+fn u_find_from(text) {
+    var i = 0;
+    var n = strlen(text);
+    while (i < U_N) {
+        if (strlen(U_TEXT[i]) >= n) { if (memeq(U_TEXT[i], text, n) == 1) { return i; } }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+fn u_count(text) {
+    var n = 0;
+    var i = 0;
+    while (i < U_N) { if (streq(U_TEXT[i], text) == 1) { n = n + 1; } i = i + 1; }
+    return n;
+}
+fn u_click_on(text) {
+    var i = u_find(text);
+    if (i < 0) { assert(0, text); return 0; }
+    return u_click(U_X[i] + 2, U_MID[i]);
+}
+fn u_click_widget(w) { return u_click(dh_widget_x(w) + dh_widget_w(w) / 2, dh_widget_y(w) + dh_widget_h(w) / 2); }
+
+# Whether all of text i is seen: inside its clip, which is inside the window.
+fn u_is_seen(i) {
+    var c = &U_CLIP + 32 * i;
+    if (U_X[i] < load64(c) || U_X[i] + U_WIDE[i] > load64(c + 16)) { return 0; }
+    if (U_MID[i] - U_EM[i] * 2 / 5 < load64(c + 8) || U_MID[i] + U_EM[i] * 2 / 5 > load64(c + 24)) { return 0; }
+    return load64(c) >= 0 && load64(c + 8) >= 0 && load64(c + 16) <= U_W && load64(c + 24) <= U_H;
+}
+fn u_is_elided(i) {
+    var n = strlen(U_TEXT[i]);
+    if (n < 3) { return 0; }
+    return memeq(U_TEXT[i] + n - 3, "\xE2\x80\xA6", 3);
+}
+fn u_shown(text) { var i = u_find(text); if (i < 0) { return 0; } return u_is_seen(i); }
+
+# ---- applications ----
+
+fn u_app() { return abacus_app_new(abacus_config_default(), abacus_history_new(1000)); }
+fn u_push(app, input, result) {
+    return abacus_history_push(abacus_app_get(app, ABACUS_APP_HISTORY), str_from(input), str_from(result));
+}
+# With so many entries: "0 + 1" = 1, "1 + 1" = 2 ...
+fn u_app_with(n) {
+    var app = u_app();
+    var i = 0;
+    while (i < n) {
+        var a[32];
+        var b[32];
+        var k = _abacus_format_int(i, &a);
+        memcpy(&a + k, " + 1", 5);
+        _abacus_format_int(i + 1, &b);
+        u_push(app, &a, &b);
+        i = i + 1;
+    }
+    return app;
+}
+fn u_entries(app) { return abacus_history_count(abacus_app_get(app, ABACUS_APP_HISTORY)); }
+fn u_entry(app, i) { return str_cstr(abacus_entry_input(abacus_history_at(abacus_app_get(app, ABACUS_APP_HISTORY), i))); }
+fn u_field(app, field) { return abacus_app_get(app, field); }
+fn u_result(app) {
+    var r = abacus_app_get(app, ABACUS_APP_RESULT);
+    if (r == 0) { return ""; }
+    return str_cstr(r);
+}
+fn u_converted(app) {
+    var r = abacus_app_get(app, ABACUS_APP_CONVERTED);
+    if (r == 0) { return ""; }
+    return str_cstr(r);
+}
+fn u_plot(app, text) {
+    abacus_field_set(abacus_app_get(app, ABACUS_APP_PLOT_INPUT), text);
+    return abacus_app_plot(app);
+}
+fn u_plot_of(app) { return abacus_app_get(app, ABACUS_APP_PLOT); }
+fn u_unit(name) { return abacus_unit_find(T_F, name); }

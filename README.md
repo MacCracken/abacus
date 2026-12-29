@@ -13,31 +13,40 @@ Abacus is the native GUI for the [abaco](https://github.com/MacCracken/abaco) ma
 - **Calculator** — evaluate expressions with 40+ math functions, variables (`rate = 4.5`), percentages (`200 / 50%`, `15% of 230`), modulo and scientific notation, in up to 4096 bytes
 - **Unit Converter** — 103 built-in units across 18 categories (length, mass, temperature, time, data size, speed, area, volume, energy, pressure, angle, frequency, force, power, fuel economy, density, luminosity, viscosity)
 - **Natural Language Math** — ask questions like "what's 15% of 847?" or "convert 5 miles to km". This is a small parser inside abacus: nothing leaves the machine. Currency conversion is recognised but has no source of exchange rates yet
-- **Function Plotter** — graph of any expression in `x` (e.g. `sin(x)`, `x^2 - 3`), with the calculator's variables. It begins with x from -10 to 10; drag it to move, zoom with Ctrl and the wheel, and it is computed anew for what is shown
-- **Calculation History** — persistent history with click-to-reuse; results can be selected and copied
+- **Function Plotter** — graph of any expression in `x` (e.g. `sin(x)`, `x^2 - 3`), with the calculator's variables. It begins with x from -10 to 10; drag it to move, zoom with the wheel, bring it back with a double click, and it is computed anew for what is shown
+- **Calculation History** — persistent history with click-to-reuse
 - **AGNOS Look** — the MUDRA and SHANTA themes of [rupa](https://github.com/MacCracken/rupa), the design system of the AGNOS desktop, each dark and light
 
 ## Status
 
-Abacus is being ported from Rust to [Cyrius](https://github.com/MacCracken/cyrius) 6.7.24. All that is below the window
-is ported: expressions, units, typed questions, sampling of graphs, history, settings. **The window is not**, so the
-program does nothing yet but say so. It comes next, as 3.0.0: the [roadmap](docs/development/roadmap.md). The last
-version with a window is 2026.12.26, frozen in `rust-old/`.
+Abacus is written in [Cyrius](https://github.com/MacCracken/cyrius) 6.7.24 since 1.0.0. It opens its window on
+[aethersafha](https://github.com/MacCracken/aethersafha), the desktop of AGNOS, and on any Wayland desktop. The last
+version in Rust is 2026.12.26, kept in `rust-old/`.
 
 Every result is the 64-bit float nearest to the exact one: `0.1 + 0.2 - 0.3` is 0, and so is `sin(pi)`
 ([the error limit](docs/adr/001-one-error-limit.md), [what changed](docs/development/port-conflicts.md)).
 
+Copy and paste come with 1.1.0 ([roadmap](docs/development/roadmap.md)).
+
 ## Dependencies
 
 - **[abaco](https://github.com/MacCracken/abaco)** 2.11.0 — exact numbers, functions, tokenizer
-- **[dhancha](https://github.com/MacCracken/dhancha)** 0.13.1 — the widgets, for the window to come, with sadish, rupa, rekha, kashi and setu below it. `--no-default-features` builds without them
+- **[dhancha](https://github.com/MacCracken/dhancha)** 0.13.1 — the widgets, with sadish, rupa, rekha, kashi and setu below it
+- **[cylander](https://github.com/MacCracken/cylander)** 0.1.0 — the window, on both desktops
 - the Cyrius standard library
+
+It is one static binary. Its text is in Liberation Sans, which AGNOS has built in, and on Linux in that or DejaVu Sans, with
+their fixed-width kin for numbers. Where neither is installed it takes the bitmap font it carries.
 
 ## Building
 
 ```bash
-cyrius deps && cyrius build     # build/abacus
+cyrius deps && cyrius build                       # build/abacus
+cyrius build --agnos src/main.cyr build/abacus-agnos
+bash scripts/gates.sh                             # every check, in about a minute
 ```
+
+`build/shot` draws the window into a file, without a desktop: `cyrius build programs/shot.cyr build/shot`.
 
 ## Configuration
 

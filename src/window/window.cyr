@@ -1,0 +1,786 @@
+# window.cyr — the window: its widgets, where they are, what they do to the application, and what is drawn around
+# them.
+#
+# What takes input is a widget of dhancha: fields, boxes, lists. A button is one too, but without a look of its own;
+# that and everything that is only read is drawn by the canvas below it, from the state of the application. So the
+# widgets are made once, and a view is a choice of them.
+
+# What a widget is for, its userdata. A category is AW_IS_CATEGORY and its number, a view AW_IS_VIEW and its own.
+enum AwRole {
+    AW_IS_VIEW = 0;
+    AW_IS_INPUT = 10;
+    AW_IS_PLOT = 11;
+    AW_IS_RECENT = 12;
+    AW_IS_VALUE = 13;
+    AW_IS_FROM = 14;
+    AW_IS_TO = 15;
+    AW_IS_SWAP = 16;
+    AW_IS_CLEAR = 17;             # and Keep, once it asks: a second click or Enter deletes nothing
+    AW_IS_DELETE = 18;
+    AW_IS_HISTORY = 19;
+    AW_IS_GRAPH = 20;
+    AW_IS_CATEGORY = 100;
+}
+
+const AW_CATEGORIES = 18;
+const AW_SWAP_WIDTH = 50;
+const AW_UNIT_BOX = 61;           # the least width of the box for a unit, by its symbol
+const AW_COLUMN = 1200;           # what stands beside the sidebar gets no wider
+const AW_SYMBOL = 72;             # in the table of units, the width of a symbol, and of it and the name
+const AW_UNIT = 264;
+
+var AW_APP = 0;
+var AW_ROOT = 0;
+var AW_PAGE = 0;                  # all of the window: its ground, the sidebar
+var AW_VIEW = 0;                  # the part for the view that is shown
+var AW_GRAPH = 0;
+var AW_NAV: i64[3];
+var AW_INPUT = 0;
+var AW_PLOT = 0;
+var AW_RECENTS = 0;
+var AW_VALUE = 0;
+var AW_FROM = 0;
+var AW_TO = 0;
+var AW_SWAP = 0;
+var AW_CATEGORY: i64[18];
+var AW_CLEAR = 0;
+var AW_DELETE = 0;
+var AW_HISTORY = 0;
+
+var _AW_SHOWN = -1;               # the view that AW_VIEW has the widgets of
+var _AW_UNITS_OF = -1;            # the category that the boxes have the units of
+var _AW_NAMES: i64[18];           # for each category, the texts of its units for a box: "mile (mi)"
+var _AW_UNIT_AT: i64[18];         # and the units, in the same order
+var _AW_UNIT_N: i64[18];
+var _AW_LEFT = 0;                 # where the page begins in a wide window
+var _AW_SCROLL = 0;               # how far the converter is scrolled, and can be
+var _AW_SCROLL_MOST = 0;
+var _AW_USED_AT = 0;              # when an entry of a list was used, for the second click of two
+var _AW_LIST_TOP = 0;             # where the lines of a list begin, in the view
+
+# ---- making it ----
+
+fn _aw_widget(kind, role) {
+    var w = dh_widget_new(kind);
+    if (w == 0) { return 0; }
+    dh_widget_set_userdata(w, role);
+    dh_widget_set_handler(w, &_aw_on);
+    dh_widget_set_border(w, DH_BORDER_NONE);
+    return w;
+}
+
+# A field that writes into the application's own text.
+fn _aw_field(role, text) {
+    var w = _aw_widget(DhWidgetKind.TEXTINPUT, role);
+    if (w == 0) { return 0; }
+    # One byte over the limit still fits, so that a longer text is refused with a message.
+    dh_text_attach(w, text, ABACUS_MAX_INPUT + 2, strlen(text));
+    dh_widget_set_font(w, _aw_font(AW_MONO));
+    return w;
+}
+fn _aw_font(font) { if (font == 0) { return DH_FONT_SYSTEM; } return font; }
+
+fn _aw_canvas(draw) {
+    var w = dh_canvas_new(draw, 0);
+    if (w != 0) { dh_widget_set_userdata(w, 0 - 1); dh_widget_set_handler(w, &_aw_on); }
+    return w;
+}
+
+# The widgets for this application: the root of their tree, or 0 when there is no memory. The theme and the fonts are
+# set before.
+fn aw_new(app) {
+    AW_APP = app;
+    AW_ROOT = dh_widget_new(DhWidgetKind.WINDOW);
+    AW_PAGE = _aw_canvas(&_aw_page_draw);
+    AW_VIEW = _aw_canvas(&_aw_view_draw);
+    AW_GRAPH = _aw_canvas(&_aw_graph_draw_in);
+    AW_INPUT = _aw_field(AW_IS_INPUT, abacus_app_get(app, ABACUS_APP_INPUT));
+    AW_PLOT = _aw_field(AW_IS_PLOT, abacus_app_get(app, ABACUS_APP_PLOT_INPUT));
+    AW_VALUE = _aw_field(AW_IS_VALUE, abacus_app_get(app, ABACUS_APP_VALUE));
+    AW_RECENTS = dh_list_new(AW_LINE);
+    AW_HISTORY = dh_list_new(AW_LINE);
+    AW_FROM = _aw_widget(DhWidgetKind.COMBO, AW_IS_FROM);
+    AW_TO = _aw_widget(DhWidgetKind.COMBO, AW_IS_TO);
+    AW_SWAP = _aw_widget(DhWidgetKind.BUTTON, AW_IS_SWAP);
+    AW_CLEAR = _aw_widget(DhWidgetKind.BUTTON, AW_IS_CLEAR);
+    AW_DELETE = _aw_widget(DhWidgetKind.BUTTON, AW_IS_DELETE);
+    if (AW_ROOT == 0 || AW_PAGE == 0 || AW_VIEW == 0 || AW_GRAPH == 0 || AW_INPUT == 0 || AW_PLOT == 0) { return 0; }
+    if (AW_VALUE == 0 || AW_RECENTS == 0 || AW_HISTORY == 0 || AW_FROM == 0 || AW_TO == 0) { return 0; }
+    if (AW_SWAP == 0 || AW_CLEAR == 0 || AW_DELETE == 0) { return 0; }
+    dh_widget_set_userdata(AW_GRAPH, AW_IS_GRAPH);
+    var i = 0;
+    while (i < 2) {
+        var lst = AW_RECENTS;
+        var role = AW_IS_RECENT;
+        if (i == 1) { lst = AW_HISTORY; role = AW_IS_HISTORY; }
+        dh_widget_set_userdata(lst, role);
+        dh_widget_set_handler(lst, &_aw_on);
+        dh_widget_set_font(AW_FROM, _aw_font(AW_SANS));
+        dh_widget_set_font(AW_TO, _aw_font(AW_SANS));
+        i = i + 1;
+    }
+    dh_widget_set_hint(AW_FROM, "Select unit");
+    dh_widget_set_hint(AW_TO, "Select unit");
+    dh_widget_set_text_em(AW_FROM, AW_BODY);
+    dh_widget_set_text_em(AW_TO, AW_BODY);
+    dh_widget_set_text_em(AW_PLOT, AW_BODY);
+    i = 0;
+    while (i < 3) {
+        AW_NAV[i] = _aw_widget(DhWidgetKind.BUTTON, AW_IS_VIEW + i);
+        if (AW_NAV[i] == 0) { return 0; }
+        dh_widget_add_child(AW_PAGE, AW_NAV[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < AW_CATEGORIES) {
+        AW_CATEGORY[i] = _aw_widget(DhWidgetKind.BUTTON, AW_IS_CATEGORY + i);
+        if (AW_CATEGORY[i] == 0) { return 0; }
+        i = i + 1;
+    }
+    if (_aw_units() == 0) { return 0; }
+    if (abacus_app_get(app, ABACUS_APP_PLOTTER) == 1) { dh_widget_add_child(AW_PAGE, AW_PLOT); }
+    dh_widget_add_child(AW_ROOT, AW_PAGE);
+    dh_widget_add_child(AW_ROOT, AW_VIEW);
+    _AW_SHOWN = 0 - 1;
+    _AW_UNITS_OF = 0 - 1;
+    _AW_SCROLL = 0;
+    _AW_USED_AT = 0;
+    AW_RECENT_FROM = 0;
+    AW_BY_KEY = 0;
+    return AW_ROOT;
+}
+
+# The units of every category, and their texts for the boxes.
+fn _aw_units() {
+    if (_AW_UNIT_N[0] != 0) { return 1; }
+    var c = 0;
+    while (c < AW_CATEGORIES) {
+        var n = 0;
+        var i = 0;
+        while (i < ABACUS_UNITS) { if (abacus_unit_category(abacus_unit_at(i)) == c) { n = n + 1; } i = i + 1; }
+        _AW_NAMES[c] = alloc(8 * n);
+        _AW_UNIT_AT[c] = alloc(8 * n);
+        if (_AW_NAMES[c] == 0 || _AW_UNIT_AT[c] == 0) { return 0; }
+        _AW_UNIT_N[c] = n;
+        n = 0;
+        i = 0;
+        while (i < ABACUS_UNITS) {
+            var u = abacus_unit_at(i);
+            if (abacus_unit_category(u) == c) {
+                var k = strlen(abacus_unit_name(u));
+                var text = alloc(k + strlen(abacus_unit_symbol(u)) + 4);
+                if (text == 0) { return 0; }
+                _aw_readable(abacus_unit_name(u), text);
+                memcpy(text + k, " (", 2);
+                var s = strlen(abacus_unit_symbol(u));
+                memcpy(text + k + 2, abacus_unit_symbol(u), s);
+                memcpy(text + k + 2 + s, ")", 2);
+                store64(_AW_NAMES[c] + 8 * n, text);
+                store64(_AW_UNIT_AT[c] + 8 * n, u);
+                n = n + 1;
+            }
+            i = i + 1;
+        }
+        c = c + 1;
+    }
+    return 1;
+}
+
+# The name of a unit without the underscores it is looked up with.
+fn _aw_readable(name, buf) {
+    var i = 0;
+    while (load8(name + i) != 0) {
+        var b = load8(name + i);
+        if (b == 95) { b = 32; }
+        store8(buf + i, b);
+        i = i + 1;
+    }
+    store8(buf + i, 0);
+    return buf;
+}
+
+# ---- before every frame: the widgets as the application has it, and all of them in their places ----
+
+# Puts `w` at a place of its parent. One without room goes where nobody sees it: for dhancha 0 is all there is.
+fn _aw_put(w, x, y, wide, high) {
+    if (wide < 1 || high < 1) { x = 1 << 20; wide = 1; high = 1; }
+    dh_widget_set_offset(w, x, y);
+    return dh_widget_set_pref(w, wide, high);
+}
+
+fn _aw_view_now() { return abacus_app_get(AW_APP, ABACUS_APP_VIEW); }
+fn _aw_plot_is_shown() {
+    if (abacus_app_get(AW_APP, ABACUS_APP_PLOTTER) == 0) { return 0; }
+    return abacus_plot_is_shown(abacus_app_get(AW_APP, ABACUS_APP_PLOT));
+}
+
+fn _aw_is_in(w, parent) { return dh_widget_parent(w) == parent; }
+fn _aw_add(parent, w) { if (_aw_is_in(w, parent) == 0) { dh_widget_add_child(parent, w); } return 0; }
+fn _aw_take(w) {
+    if (dh_widget_parent(w) == 0) { return 0; }
+    if (dh_widget_is_under(dh_focus_get(), w) == 1) { dh_focus_set(0); }
+    return dh_widget_remove(w);
+}
+
+# The widgets of the view that is to be shown.
+fn _aw_sync_view() {
+    var view = _aw_view_now();
+    if (view != _AW_SHOWN) {
+        dh_combo_close();
+        while (dh_widget_first_child(AW_VIEW) != 0) { _aw_take(dh_widget_first_child(AW_VIEW)); }
+        _AW_SHOWN = view;
+        _AW_SCROLL = 0;
+        AW_RECENT_FROM = 0;
+        if (view == ABACUS_VIEW_CALCULATOR) {
+            dh_widget_add_child(AW_VIEW, AW_INPUT);
+            dh_widget_add_child(AW_VIEW, AW_RECENTS);
+            dh_list_scroll_to(AW_RECENTS, 0);
+        }
+        if (view == ABACUS_VIEW_CONVERTER) {
+            dh_widget_add_child(AW_VIEW, AW_VALUE);
+            dh_widget_add_child(AW_VIEW, AW_FROM);
+            dh_widget_add_child(AW_VIEW, AW_SWAP);
+            dh_widget_add_child(AW_VIEW, AW_TO);
+            var i = 0;
+            while (i < AW_CATEGORIES) { dh_widget_add_child(AW_VIEW, AW_CATEGORY[i]); i = i + 1; }
+        }
+        if (view == ABACUS_VIEW_HISTORY) {
+            dh_widget_add_child(AW_VIEW, AW_HISTORY);
+            dh_list_scroll_to(AW_HISTORY, 0);
+        }
+    }
+    if (view == ABACUS_VIEW_HISTORY) {
+        var n = abacus_history_count(abacus_app_get(AW_APP, ABACUS_APP_HISTORY));
+        if (n == 0) { store64(AW_APP + ABACUS_APP_CONFIRM_CLEAR, 0); _aw_take(AW_CLEAR); }
+        else { _aw_add(AW_VIEW, AW_CLEAR); }
+        if (abacus_app_get(AW_APP, ABACUS_APP_CONFIRM_CLEAR) == 1) { _aw_add(AW_VIEW, AW_DELETE); }
+        else { _aw_take(AW_DELETE); }
+    }
+    if (abacus_app_get(AW_APP, ABACUS_APP_FOCUS_INPUT) == 1) {
+        store64(AW_APP + ABACUS_APP_FOCUS_INPUT, 0);
+        # The text may be another one, and typing goes on behind it.
+        _aw_fresh(AW_INPUT);
+        dh_focus_set(AW_INPUT);
+    }
+    return 0;
+}
+
+# A field whose text the application has changed: its length again, and the cursor at the end.
+fn _aw_fresh(w) {
+    dh_text_attach(w, dh_widget_text(w), ABACUS_MAX_INPUT + 2, strlen(dh_widget_text(w)));
+    dh_text_select_none(w);
+    return dh_text_end(w);
+}
+
+# The boxes with the units of the category, and in them those that are chosen: by their names if there is room for both,
+# and else by their symbols.
+fn _aw_sync_units(wide) {
+    var c = abacus_app_get(AW_APP, ABACUS_APP_CATEGORY);
+    if (c != _AW_UNITS_OF) {
+        _AW_UNITS_OF = c;
+        dh_combo_set_items(AW_FROM, _AW_NAMES[c], _AW_UNIT_N[c]);
+        dh_combo_set_items(AW_TO, _AW_NAMES[c], _AW_UNIT_N[c]);
+    }
+    var by_name = 1;
+    var side = 0;
+    while (side < 2) {
+        var u = abacus_app_get(AW_APP, ABACUS_APP_FROM + 8 * side);
+        if (u != 0) {
+            var name = _aw_readable(abacus_unit_name(u), dh_falloc(64));
+            if (aw_width(AW_SANS, name, AW_BODY) > wide - 24) { by_name = 0; }
+        }
+        side = side + 1;
+    }
+    side = 0;
+    while (side < 2) {
+        var u = abacus_app_get(AW_APP, ABACUS_APP_FROM + 8 * side);
+        var box = AW_FROM;
+        if (side == 1) { box = AW_TO; }
+        var at = 0 - 1;
+        var i = 0;
+        while (i < _AW_UNIT_N[c]) { if (load64(_AW_UNIT_AT[c] + 8 * i) == u) { at = i; } i = i + 1; }
+        if (dh_combo_selected(box) != at) { dh_combo_select(box, at); }
+        if (at >= 0) {
+            var text = abacus_unit_symbol(u);
+            if (by_name) { text = _aw_readable(abacus_unit_name(u), &_AW_CHOSEN + 64 * side); }
+            dh_widget_set_text(box, text);
+        }
+        side = side + 1;
+    }
+    return 0;
+}
+var _AW_CHOSEN: i64[16];          # the two names, 64 bytes each
+
+# Everything in its place, for a window of w by h.
+fn aw_place(w, h) {
+    aw_distances(w, h);
+    _aw_sync_view();
+    if (_aw_plot_is_shown()) {
+        # Before the view, for the keys to go there in this order
+        if (_aw_is_in(AW_GRAPH, AW_ROOT) == 0) { dh_widget_add_child(AW_ROOT, AW_GRAPH); }
+        aw_graph_sync(AW_APP);
+    } else { _aw_take(AW_GRAPH); }
+
+    _AW_LEFT = (w - (AW_SIDEBAR + AW_COLUMN + 2 * AW_GAP)) / 2;
+    if (_AW_LEFT < 0) { _AW_LEFT = 0; }
+    var left = _AW_LEFT + AW_SIDEBAR;
+    var wide = w - 2 * _AW_LEFT - AW_SIDEBAR - 2 * AW_GAP;
+    var graph = 0;
+    if (_aw_plot_is_shown()) { graph = aw_graph_height(h); }
+    _aw_put(AW_PAGE, 0, 0, w, h);
+    _aw_put(AW_VIEW, left + AW_GAP, AW_GAP, wide, h - graph - 2 * AW_GAP);
+    if (graph > 0) { _aw_put(AW_GRAPH, left + AW_GAP, h - graph, wide, graph - AW_GAP); }
+
+    var i = 0;
+    while (i < 3) {
+        _aw_put(AW_NAV[i], _AW_LEFT + AW_GAP, AW_GAP + i * AW_LINE, AW_SIDEBAR - AW_GAP, AW_LINE);
+        i = i + 1;
+    }
+    var inset = dh_text_inset(AW_MONO);
+    _aw_put(AW_PLOT, _AW_LEFT + AW_GAP + AW_PAD - inset, h - aw_graph_height(h) + AW_GAP + AW_SMALL_ROW,
+      AW_SIDEBAR - AW_GAP - AW_PAD + inset, AW_LINE);
+
+    var high = h - graph - 2 * AW_GAP;
+    if (_AW_SHOWN == ABACUS_VIEW_CALCULATOR) { return _aw_place_calculator(wide, high); }
+    if (_AW_SHOWN == ABACUS_VIEW_CONVERTER) { return _aw_place_converter(wide, high); }
+    return _aw_place_history(wide, high);
+}
+
+const AW_TITLE = 4;               # the space below a title
+
+fn _aw_card_top() { return AW_LINE + AW_TITLE; }
+fn _aw_calculation_height() { return AW_GAP + AW_LINE + AW_RULE + aw_answer_height() + AW_GAP / 2; }
+fn _aw_conversion_height() { return _aw_calculation_height() + AW_SMALL_ROW; }
+
+# A field from the axis of all text on: its text is some px inside it.
+fn _aw_put_field(w, x, y, wide) {
+    var inset = dh_text_inset(AW_MONO);
+    return _aw_put(w, x - inset, y, wide + inset, AW_LINE);
+}
+
+fn _aw_place_calculator(wide, high) {
+    var y = _aw_card_top() + AW_GAP;
+    dh_widget_set_text_em(AW_INPUT, AW_FIELD);
+    _aw_put_field(AW_INPUT, AW_INSET, y, wide - AW_INSET - AW_INSET / 2);
+    y = _aw_card_top() + _aw_calculation_height() + AW_GAP;
+    var h = abacus_app_get(AW_APP, ABACUS_APP_HISTORY);
+    # They are on top as soon as the pointer has left.
+    var px = dh_pointer_x() - dh_widget_x(AW_VIEW);
+    var py = dh_pointer_y() - dh_widget_y(AW_VIEW);
+    if (px < 0 || px >= wide || py < y || py >= high) { AW_RECENT_FROM = 0; }
+    return _aw_place_list(AW_RECENTS, aw_recent_count(h), &_aw_recent_draw, y + AW_LINE, wide, high);
+}
+
+fn _aw_place_history(wide, high) {
+    var h = abacus_app_get(AW_APP, ABACUS_APP_HISTORY);
+    var y = _aw_card_top();
+    if (abacus_history_save_error(h) != 0) { y = y + AW_LINE; }
+    var right = wide - AW_INSET / 2;
+    var text = "Clear";
+    if (abacus_app_get(AW_APP, ABACUS_APP_CONFIRM_CLEAR) == 1) { text = "Keep"; }
+    var b = aw_button_width(text);
+    _aw_put(AW_CLEAR, right - b, 0, b, AW_LINE);
+    right = right - b - AW_PAD;
+    b = aw_button_width("Delete");
+    _aw_put(AW_DELETE, right - b, 0, b, AW_LINE);
+    var n = aw_lines(h);
+    _aw_place_list(AW_HISTORY, n, &_aw_history_draw, y + AW_LINE, wide, high);
+    var i = 0;
+    var row = dh_widget_first_child(AW_HISTORY);
+    while (row != 0) {
+        dh_widget_set_inert(row, aw_line_at(i) < 0);
+        row = dh_widget_next_sibling(row);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# A list from `top` down, which begins and ends with a whole line.
+fn _aw_place_list(lst, n, draw, top, wide, high) {
+    _AW_LIST_TOP = top;
+    aw_list_lines(lst, n, draw);
+    if (load64(lst + DH_W_CELL_H) != AW_LINE) {
+        store64(lst + DH_W_CELL_H, AW_LINE);
+        var row = dh_widget_first_child(lst);
+        while (row != 0) { store64(row + DH_W_PREF_H, AW_LINE); row = dh_widget_next_sibling(row); }
+    }
+    var lines = (high - top) / AW_LINE;
+    if (lines > n) { lines = n; }
+    _aw_put(lst, 0, top, wide, lines * AW_LINE);
+    # The bounds that the toolkit reckons with are those of the last layout.
+    store64(lst + DH_W_H, lines * AW_LINE);
+    return dh_list_scroll_to(lst, dh_list_offset(lst) / AW_LINE * AW_LINE);
+}
+
+fn _aw_place_converter(wide, high) {
+    var y = _aw_card_top() + AW_GAP - _AW_SCROLL;
+    var room = wide - AW_INSET - AW_INSET / 2 - AW_SWAP_WIDTH - 3 * AW_GAP;
+    var value = abacus_app_get(AW_APP, ABACUS_APP_VALUE);
+    # A long number may take of the units what they can do without.
+    var number = aw_width(AW_MONO, value, AW_SMALL) + dh_text_inset(AW_MONO) + 2;
+    var least = room * 2 / 5;
+    var most = room - 2 * AW_UNIT_BOX;
+    if (number < least) { number = least; }
+    if (number > most) { number = most; }
+    var unit = (room - number) / 2;
+    dh_widget_set_text_em(AW_VALUE, aw_fitting(AW_MONO, value, number - 2, AW_FIELD));
+    var x = AW_INSET;
+    var fields = y + AW_SMALL_ROW;
+    _aw_put_field(AW_VALUE, x, fields, number);
+    x = x + number + AW_GAP;
+    var inset = dh_text_inset(AW_SANS);
+    _aw_put(AW_FROM, x - inset, fields, unit + inset, AW_LINE);
+    x = x + unit + AW_GAP;
+    _aw_put(AW_SWAP, x, fields, AW_SWAP_WIDTH, AW_LINE);
+    x = x + AW_SWAP_WIDTH + AW_GAP;
+    _aw_put(AW_TO, x - inset, fields, unit + inset, AW_LINE);
+    _aw_sync_units(unit);
+
+    # The categories: each column has the width of its longest name and a part of what is left.
+    y = _aw_card_top() + _aw_conversion_height() + AW_GAP - _AW_SCROLL;
+    var left = AW_INSET - AW_PAD;
+    var columns = 6;
+    var widths: i64[6];
+    var spare = 0;
+    while (columns > 0) {
+        var i = 0;
+        while (i < 6) { widths[i] = 0; i = i + 1; }
+        i = 0;
+        while (i < AW_CATEGORIES) {
+            var w = AW_PAD + aw_width(AW_SANS, abacus_category_name(i), AW_TABLE);
+            if (w > widths[i % columns]) { widths[i % columns] = w; }
+            i = i + 1;
+        }
+        spare = wide - left;
+        i = 0;
+        while (i < columns) { spare = spare - widths[i]; i = i + 1; }
+        if (spare >= 0 || columns == 1) { break; }
+        columns = columns - 1;
+        while (AW_CATEGORIES % columns != 0) { columns = columns - 1; }
+    }
+    if (spare < 0) { spare = 0; }
+    var i = 0;
+    x = left;
+    while (i < AW_CATEGORIES) {
+        if (i > 0 && i % columns == 0) { x = left; y = y + AW_LINE; }
+        var w = widths[i % columns] + spare / columns;
+        _aw_put(AW_CATEGORY[i], x, y, w, AW_LINE);
+        x = x + w;
+        i = i + 1;
+    }
+    y = y + AW_LINE + AW_PAD;
+    _AW_LIST_TOP = y;             # the heading of the units, and then they
+
+    # How far down it goes
+    var c = abacus_app_get(AW_APP, ABACUS_APP_CATEGORY);
+    var end = y + AW_LINE + (_AW_UNIT_N[c] + _aw_unit_columns(wide) - 1) / _aw_unit_columns(wide) * AW_LINE;
+    _AW_SCROLL_MOST = end + _AW_SCROLL - high;
+    if (_AW_SCROLL_MOST < 0) { _AW_SCROLL_MOST = 0; }
+    if (_AW_SCROLL > _AW_SCROLL_MOST) {
+        _AW_SCROLL = _AW_SCROLL_MOST;
+        return _aw_place_converter(wide, high);
+    }
+    return 0;
+}
+fn _aw_unit_columns(wide) {
+    var n = (wide - AW_INSET - AW_INSET / 2) / AW_UNIT;
+    if (n < 1) { return 1; }
+    return n;
+}
+
+# ---- what a widget does ----
+
+fn _aw_is_enter(ev) { return dh_event_a(ev) == DH_KEY_ENTER || dh_event_a(ev) == DH_KEY_RETURN; }
+
+# Another view, and the focus where typing begins there.
+fn _aw_show(view) {
+    abacus_app_show(AW_APP, view);
+    return 1;
+}
+
+# Takes an entry of a list back into the calculator.
+fn _aw_use(lst, is_recent) {
+    var h = abacus_app_get(AW_APP, ABACUS_APP_HISTORY);
+    var i = dh_list_selected(lst);
+    var e = aw_entry_of(h, is_recent, i);
+    dh_list_select(lst, 0 - 1);
+    if (e == 0) { return 1; }
+    var now = clock_now_ms();
+    if (is_recent && _AW_USED_AT != 0 && now - _AW_USED_AT < DH_DOUBLE_CLICK_MS) {
+        # The second click of two in the history ends up here, on another entry.
+        store64(AW_APP + ABACUS_APP_FOCUS_INPUT, 1);
+        return 1;
+    }
+    var first = 0;
+    if (is_recent) { first = abacus_history_at(h, aw_recent_first(h)); }
+    abacus_app_reuse(AW_APP, str_cstr(abacus_entry_input(e)));
+    AW_RECENT_FROM = first;
+    if (is_recent == 0) { _AW_USED_AT = now; }
+    return 1;
+}
+
+# Scrolls the converter by so many px, as far as it goes.
+fn _aw_scroll(dy) {
+    _AW_SCROLL = _AW_SCROLL + dy;
+    if (_AW_SCROLL > _AW_SCROLL_MOST) { _AW_SCROLL = _AW_SCROLL_MOST; }
+    if (_AW_SCROLL < 0) { _AW_SCROLL = 0; }
+    return 1;
+}
+
+# Everything that happens to a widget of ours: 1 when that is all there is to it.
+fn _aw_on(w, ev) {
+    var kind = dh_event_kind(ev);
+    var role = dh_widget_userdata(w);
+    if (kind == KEY || kind == POINTER_BTN) { AW_BY_KEY = kind == KEY; }
+    if (role == AW_IS_GRAPH) { return aw_graph_event(AW_APP, w, ev); }
+
+    if (kind == ACTIVATE) {
+        if (role >= 0 && role < 3) { return _aw_show(role); }
+        if (role == AW_IS_RECENT) { return _aw_use(w, 1); }
+        if (role == AW_IS_HISTORY) { return _aw_use(w, 0); }
+        if (role == AW_IS_SWAP) { abacus_app_swap(AW_APP); return 1; }
+        if (role >= AW_IS_CATEGORY) { dh_combo_close(); abacus_app_category(AW_APP, role - AW_IS_CATEGORY); return 1; }
+        if (role == AW_IS_CLEAR) {
+            store64(AW_APP + ABACUS_APP_CONFIRM_CLEAR, abacus_app_get(AW_APP, ABACUS_APP_CONFIRM_CLEAR) == 0);
+            return 1;
+        }
+        if (role == AW_IS_DELETE) {
+            abacus_history_clear(abacus_app_get(AW_APP, ABACUS_APP_HISTORY));
+            store64(AW_APP + ABACUS_APP_CONFIRM_CLEAR, 0);
+            return 1;
+        }
+        return 0;
+    }
+    if (kind == DH_EV_CHANGE) {
+        # The answer belonged to the text as it was.
+        if (role == AW_IS_INPUT) { abacus_app_edited(AW_APP); AW_RECENT_FROM = 0; }
+        if (role == AW_IS_PLOT) { abacus_app_plot(AW_APP); }
+        if (role == AW_IS_VALUE) { abacus_app_convert(AW_APP); }
+        if (role == AW_IS_FROM || role == AW_IS_TO) {
+            var c = abacus_app_get(AW_APP, ABACUS_APP_CATEGORY);
+            var u = load64(_AW_UNIT_AT[c] + 8 * dh_combo_selected(w));
+            if (role == AW_IS_FROM) { abacus_app_choose(AW_APP, ABACUS_APP_FROM, u); }
+            else { abacus_app_choose(AW_APP, ABACUS_APP_TO, u); }
+        }
+        return 0;
+    }
+    if (kind == KEY) {
+        if (role == AW_IS_INPUT && _aw_is_enter(ev)) { abacus_app_evaluate(AW_APP); return 1; }
+        if (role == AW_IS_VALUE && _aw_is_enter(ev)) { abacus_app_record(AW_APP); return 1; }
+        return 0;
+    }
+    # Recorded once the number is complete, not at every digit
+    if (kind == DH_EV_FOCUS_OUT) {
+        if (role == AW_IS_VALUE) { abacus_app_record(AW_APP); }
+        if (role == AW_IS_RECENT || role == AW_IS_HISTORY) { dh_list_select(w, 0 - 1); }
+        return 0;
+    }
+    if (kind == DH_EV_FOCUS_IN) {
+        # So that it is seen where the keys go
+        if ((role == AW_IS_RECENT || role == AW_IS_HISTORY) && dh_list_selected(w) < 0) { dh_list_step(w, 1); }
+        if (_AW_SHOWN == ABACUS_VIEW_CONVERTER && _aw_is_in(w, AW_VIEW)) {
+            var top = dh_widget_y(w) - dh_widget_y(AW_VIEW);
+            var end = top + dh_widget_h(w) - dh_widget_h(AW_VIEW);
+            if (top < 0) { _aw_scroll(top); } elif (end > 0) { _aw_scroll(end); }
+        }
+        return 0;
+    }
+    if (kind == POINTER_SCROLL) {
+        if (role == AW_IS_RECENT || role == AW_IS_HISTORY) {
+            dh_list_scroll_by(w, 0 - dh_event_a(ev) * 3 * AW_LINE);
+            return 1;
+        }
+        if (w == AW_VIEW && _AW_SHOWN == ABACUS_VIEW_CONVERTER) {
+            return _aw_scroll(0 - dh_event_a(ev) * DH_WHEEL_STEP);
+        }
+    }
+    return 0;
+}
+
+# ---- drawing ----
+
+# Everything, onto a surface of the size that it was placed for.
+fn aw_draw(sds) {
+    var w = sd_surface_width(sds);
+    var h = sd_surface_height(sds);
+    aw_onto(sds, 0, 0, w, h);
+    aw_fill(0, 0, w, h, dh_theme_bg());
+    return dh_draw_widget(sds, AW_ROOT, AW_SANS, 0, 0, w, h);
+}
+
+fn _aw_page_draw(w, sds, cx, cy, cw, ch) {
+    aw_onto(sds, cx, cy, cw, ch);
+    aw_choice(AW_NAV[0], "Calculator", AW_BODY, _AW_SHOWN == ABACUS_VIEW_CALCULATOR);
+    aw_choice(AW_NAV[1], "Converter", AW_BODY, _AW_SHOWN == ABACUS_VIEW_CONVERTER);
+    aw_choice(AW_NAV[2], "History", AW_BODY, _AW_SHOWN == ABACUS_VIEW_HISTORY);
+    _aw_draw_bar();
+    if (_aw_is_in(AW_PLOT, AW_PAGE) == 0) { return 0; }
+    # The function to plot, beside the title of its graph
+    var f = abacus_app_get(AW_APP, ABACUS_APP_PLOT_ERROR);
+    var is_wrong = abacus_fault_code(f) != ABACUS_OK;
+    var x = dh_widget_x(AW_PLOT) + dh_text_inset(AW_MONO);
+    var y = dh_widget_y(AW_PLOT);
+    aw_text(AW_SANS, "Plot f(x)", x, y - AW_SMALL_ROW / 2, AW_SMALL, dh_theme_mute());
+    aw_field_line(AW_PLOT, is_wrong);
+    aw_hint(AW_PLOT, "e.g. sin(x)");
+    if (is_wrong) {
+        aw_message(AW_SANS, abacus_fault_text(f), x, y + AW_LINE + AW_RULE + AW_PAD / 2 + AW_SMALL_ROW / 2, AW_SMALL,
+          dh_theme_alert(), dh_widget_w(AW_PLOT) - dh_text_inset(AW_MONO), 3);
+    }
+    return 0;
+}
+
+# That there is more than is seen, in the gap beside the view.
+fn _aw_draw_bar() {
+    var top = dh_widget_y(AW_VIEW);
+    var h = dh_widget_h(AW_VIEW);
+    var at = _AW_SCROLL;
+    var most = _AW_SCROLL_MOST;
+    if (_AW_SHOWN != ABACUS_VIEW_CONVERTER) {
+        var lst = AW_RECENTS;
+        if (_AW_SHOWN == ABACUS_VIEW_HISTORY) { lst = AW_HISTORY; }
+        top = dh_widget_y(lst);
+        h = dh_widget_h(lst);
+        at = dh_list_offset(lst);
+        most = dh_list_max_scroll(lst);
+    }
+    if (most <= 0 || h < 16) { return 0; }
+    var high = h * h / (h + most);
+    if (high < 16) { high = 16; }
+    return aw_fill(dh_widget_x(AW_VIEW) + dh_widget_w(AW_VIEW) + AW_GAP / 2 - 2, top + (h - high) * at / most, 3, high,
+      dh_theme_faint());
+}
+
+fn _aw_graph_draw_in(w, sds, cx, cy, cw, ch) {
+    aw_onto(sds, cx, cy, cw, ch);
+    return aw_graph_draw(AW_APP, w);
+}
+
+# The title of a view.
+fn _aw_title(x, y, text) { return aw_text(AW_SANS, text, x + AW_INSET, y + AW_LINE / 2, AW_LARGE, dh_theme_mute()); }
+# The small name of a field, which begins at the text of it, or of a list.
+fn _aw_caption(text, x, mid) { return aw_text(AW_SANS, text, x, mid, AW_SMALL, dh_theme_mute()); }
+
+fn _aw_view_draw(w, sds, cx, cy, cw, ch) {
+    aw_onto(sds, cx, cy, cw, ch);
+    var x = dh_widget_x(w);
+    var y = dh_widget_y(w);
+    var wide = dh_widget_w(w);
+    if (_AW_SHOWN == ABACUS_VIEW_CALCULATOR) { return _aw_draw_calculator(x, y, wide); }
+    if (_AW_SHOWN == ABACUS_VIEW_CONVERTER) { return _aw_draw_converter(x, y, wide); }
+    return _aw_draw_history(x, y, wide);
+}
+
+fn _aw_draw_calculator(x, y, wide) {
+    _aw_title(x, y, "Calculator");
+    aw_card(x, y + _aw_card_top(), wide, _aw_calculation_height());
+    var f = abacus_app_get(AW_APP, ABACUS_APP_ERROR);
+    aw_field_line(AW_INPUT, abacus_fault_code(f) != ABACUS_OK);
+    aw_hint(AW_INPUT, "e.g. sqrt(144) * 2, what is 20% of 500, convert 5 km to miles");
+    aw_answer(x + AW_INSET, y + _aw_card_top() + AW_GAP + AW_LINE + AW_RULE, wide - AW_INSET - AW_INSET / 2,
+      abacus_app_get(AW_APP, ABACUS_APP_RESULT), f);
+    var name = "Recent";
+    if (dh_list_count(AW_RECENTS) == 0) { name = "No calculations yet"; }
+    if (_AW_LIST_TOP <= dh_widget_h(AW_VIEW)) { _aw_caption(name, x + AW_INSET, y + _AW_LIST_TOP - AW_LINE / 2); }
+    return 0;
+}
+
+fn _aw_draw_converter(x, y, wide) {
+    # A line that the view would cut is not drawn.
+    var top = y - _AW_SCROLL;
+    if (top >= y) { _aw_title(x, top, "Unit Converter"); }
+    aw_card(x, top + _aw_card_top(), wide, _aw_conversion_height());
+    var f = abacus_app_get(AW_APP, ABACUS_APP_CONVERT_ERROR);
+    var caption = dh_widget_y(AW_VALUE) - AW_SMALL_ROW / 2;
+    if (caption - AW_SMALL_ROW / 2 >= y) {
+        _aw_caption("Value", dh_widget_x(AW_VALUE) + dh_text_inset(AW_MONO), caption);
+        _aw_caption("From", dh_widget_x(AW_FROM) + dh_text_inset(AW_SANS), caption);
+        _aw_caption("To", dh_widget_x(AW_TO) + dh_text_inset(AW_SANS), caption);
+    }
+    aw_field_line(AW_VALUE, abacus_fault_code(f) != ABACUS_OK);
+    aw_hint(AW_VALUE, "Enter number");
+    aw_field_line(AW_FROM, 0);
+    aw_field_line(AW_TO, 0);
+    aw_button(AW_SWAP, "Swap", dh_theme_ink());
+    aw_answer(x + AW_INSET, dh_widget_y(AW_VALUE) + AW_LINE + AW_RULE, wide - AW_INSET - AW_INSET / 2,
+      abacus_app_get(AW_APP, ABACUS_APP_CONVERTED), f);
+    var c = abacus_app_get(AW_APP, ABACUS_APP_CATEGORY);
+    var i = 0;
+    while (i < AW_CATEGORIES) { aw_choice(AW_CATEGORY[i], abacus_category_name(i), AW_TABLE, i == c); i = i + 1; }
+
+    # What units there are. A line that the view would cut is not drawn, nor a heading without a line below it.
+    var end = y + dh_widget_h(AW_VIEW);
+    var mid = y + _AW_LIST_TOP + AW_LINE / 2;
+    if (mid - AW_LINE / 2 >= y && mid + AW_LINE * 3 / 2 <= end) {
+        var at = x + AW_INSET + _aw_caption(abacus_category_name(c), x + AW_INSET, mid);
+        _aw_caption(" units", at, mid);
+    }
+    var columns = _aw_unit_columns(wide);
+    i = 0;
+    while (i < _AW_UNIT_N[c]) {
+        var u = load64(_AW_UNIT_AT[c] + 8 * i);
+        if (i % columns == 0) { mid = mid + AW_LINE; }
+        if (mid - AW_LINE / 2 >= y && mid + AW_LINE / 2 <= end) {
+            if (i % columns == 0 && aw_is_ruled()) { aw_fill(x, mid - AW_LINE / 2, wide, 1, dh_theme_line()); }
+            var left = x + AW_INSET + i % columns * AW_UNIT;
+            aw_text(AW_MONO, abacus_unit_symbol(u), left, mid, AW_BODY, dh_theme_ink());
+            var name = _aw_readable(abacus_unit_name(u), dh_falloc(64));
+            aw_text(AW_SANS, name, left + AW_SYMBOL, mid, AW_BODY, dh_theme_mute());
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _aw_draw_history(x, y, wide) {
+    var h = abacus_app_get(AW_APP, ABACUS_APP_HISTORY);
+    var n = abacus_history_count(h);
+    var right = x + wide - AW_INSET / 2;
+    var mid = y + AW_LINE / 2;
+    _aw_title(x, y, "History");
+    if (n > 0) {
+        if (abacus_app_get(AW_APP, ABACUS_APP_CONFIRM_CLEAR) == 1) {
+            aw_button(AW_CLEAR, "Keep", dh_theme_ink());
+            aw_button(AW_DELETE, "Delete", dh_theme_alert());
+            aw_text_end(AW_SANS, "Delete all entries?", dh_widget_x(AW_DELETE) - AW_PAD, mid, AW_BODY, dh_theme_ink());
+        } else {
+            aw_button(AW_CLEAR, "Clear", dh_theme_ink());
+            var text = dh_falloc(32);
+            var k = _abacus_format_int(n, text);
+            memcpy(text + k, " entries", 9);
+            aw_text_end(AW_SANS, text, dh_widget_x(AW_CLEAR) - AW_PAD, mid, AW_SMALL, dh_theme_mute());
+        }
+    }
+    var error = abacus_history_save_error(h);
+    if (error != 0) {
+        mid = y + _aw_card_top() + AW_LINE / 2;
+        var why = abacus_file_error(error, dh_falloc(32));
+        var text = dh_falloc(strlen(why) + 29);
+        memcpy(text, "Could not save the history: ", 28);
+        memcpy(text + 28, why, strlen(why) + 1);
+        aw_mark(x + AW_INSET, mid, dh_theme_alert());
+        aw_message(AW_SANS, text, x + AW_INSET, mid, AW_BODY, dh_theme_alert(), right - x - AW_INSET, 1);
+    }
+    mid = y + _AW_LIST_TOP - AW_LINE / 2;
+    if (n == 0) { return _aw_caption("No history yet", x + AW_INSET, mid); }
+    _aw_caption("Input", x + AW_INSET, mid);
+    aw_text_end(AW_SANS, abacus_time_name(AW_TZ), right, mid, AW_SMALL, dh_theme_mute());
+    aw_text_end(AW_SANS, "Result", right - AW_CLOCK, mid, AW_SMALL, dh_theme_mute());
+    return 0;
+}
+
+fn _aw_recent_draw(w, sds, cx, cy, cw, ch) {
+    var e = aw_entry_of(abacus_app_get(AW_APP, ABACUS_APP_HISTORY), 1, dh_widget_userdata(w));
+    if (e == 0) { return 0; }
+    aw_onto(sds, cx, cy, cw, ch);
+    return aw_row_draw(w, e, 0);
+}
+fn _aw_history_draw(w, sds, cx, cy, cw, ch) {
+    var h = abacus_app_get(AW_APP, ABACUS_APP_HISTORY);
+    var i = dh_widget_userdata(w);
+    if (i >= aw_lines(h)) { return 0; }
+    aw_onto(sds, cx, cy, cw, ch);
+    var line = aw_line_at(i);
+    if (line < 0) { return aw_day_draw(w, abacus_history_at(h, 0 - 1 - line)); }
+    return aw_row_draw(w, abacus_history_at(h, line), 1);
+}
