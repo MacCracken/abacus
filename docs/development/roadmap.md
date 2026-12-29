@@ -9,7 +9,27 @@
 
 ## 1.1.0: the clipboard
 
-A message in setu, its handling in aethersafha, then cylander on both desktops, then copy and paste in dhancha's text field.
+Decided on 2026-12-28: the clipboard of aethersafha is a library of its own, and abacus only adds it. What follows is the
+shape proposed for it, from the sources of setu 0.9.2, aethersafha 0.18.5 and agnos 1.59.0; nothing of it is built.
+
+- **It uses the connection a program has.** On AGNOS that is the one channel it was started with, and it cannot open another.
+- **The desktop keeps the text**, so that a copy outlives its program (aethersafha's own plan). Only the program that has the
+  keyboard may copy or ask for it.
+- **The text goes over that connection, in pieces**, and not through a shared buffer: any program may read those by their
+  number, and a password is copied too.
+- **Old and new go together.** The desktop says when there is a clipboard, a program that hears nothing asks for nothing, and
+  both sides pass over a message they do not know.
+- **Ctrl+C, X, V and A reach a program that asks for them** with a flag at its start. aethersafha keeps every other chord with
+  Ctrl, and a program without the flag sees no change.
+
+| Where | What | Version |
+|---|---|---|
+| setu | The messages and the flag | 0.10.0 |
+| the library | Both ends: what a program calls, and what the desktop keeps | 0.1.0 |
+| aethersafha | Keeps the text by the library, hands the chords on | its next |
+| cylander | `cyl_copy` and `cyl_paste`: the library on aethersafha, Wayland's own clipboard there | 0.2.0 |
+| dhancha | The keys in a text field, over whatever its source offers | 0.14.0 |
+| abacus | Adds the library, and results in the lists can be copied again | 1.1.0 |
 
 ## Models that are simple on purpose, and better ones
 

@@ -30,13 +30,13 @@ build() { # build <source> <output> [flags]
     cyrius build ${3:-} "$1" "$2" > "$OUT/build.log" 2>&1 || fail "build $2"
     grep -E "^(warning|error)" "$OUT/build.log" && fail "warnings in $2"
 }
-build src/main.cyr build/abacus
+rm -rf build/release
+bash scripts/release-build.sh build/release > "$OUT/release.log" 2>&1 || fail "release-build.sh: $(tail -3 "$OUT/release.log")"
+grep -E "^(compile .* )?(warning|error)" "$OUT/release.log" && fail "warnings in the release"
 # Without the window's libraries, on all three alike: setu does not compile for Windows, and no answer needs them.
 build programs/answers.cyr build/answers --no-default-features
 build programs/answers.cyr build/answers-aarch64 "--aarch64 --no-default-features"
 build programs/answers.cyr build/answers-win.exe "--win --no-default-features"
-build src/main.cyr build/abacus-agnos --agnos
-build src/main.cyr build/abacus-aarch64 --aarch64
 build programs/shot.cyr build/shot
 for s in $SUITES; do build "tests/$s.tcyr" "build/t-$s"; done
 

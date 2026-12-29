@@ -59,16 +59,8 @@ jobs:
           cyrius deps
 
       - name: Build
-        # Static binaries, for Linux and for AGNOS
-        run: |
-          mkdir -p build out
-          TAG="${GITHUB_REF_NAME#v}"
-          CYRIUS_DCE=1 cyrius build src/main.cyr build/abacus
-          cp build/abacus "out/abacus-$TAG-linux-amd64"
-          CYRIUS_DCE=1 cyrius build --aarch64 src/main.cyr build/abacus-aarch64
-          cp build/abacus-aarch64 "out/abacus-$TAG-linux-arm64"
-          CYRIUS_DCE=1 cyrius build --agnos src/main.cyr build/abacus-agnos
-          cp build/abacus-agnos "out/abacus-$TAG-agnos-amd64"
+        # Static binaries, for Linux and for AGNOS: the same script as in the gates
+        run: bash scripts/release-build.sh out
 
       - name: Archive
         run: |
