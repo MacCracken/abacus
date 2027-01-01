@@ -31,7 +31,7 @@ Every result is the 64-bit float nearest to the exact one: `0.1 + 0.2 - 0.3` is 
 
 - **[abaco](https://github.com/MacCracken/abaco)** 2.11.0 — exact numbers, functions, tokenizer
 - **[dhancha](https://github.com/MacCracken/dhancha)** 0.14.0 — the widgets, with sadish, rupa, rekha, kashi and setu below it
-- **[cylander](https://github.com/MacCracken/cylander)** 0.2.1 — the window, on both desktops, and with [takhti](https://github.com/MacCracken/takhti) 0.1.0 the clipboard
+- **[cylander](https://github.com/MacCracken/cylander)** 0.4.1 — the window, on both desktops, and with [takhti](https://github.com/MacCracken/takhti) 0.1.0 the clipboard
 - the Cyrius standard library
 
 It is one static binary. Its text is in Liberation Sans, which AGNOS has built in, and on Linux in that or DejaVu Sans, with

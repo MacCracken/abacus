@@ -2,6 +2,16 @@
 
 All notable changes to Abacus will be documented in this file.
 
+## [1.2.1] - 2026-12-31
+
+### Changed
+- **On AGNOS the pointer is a text cursor over the line that is typed and over the results**, as it was on Wayland. This takes aethersafha 0.20.0
+- setu 0.11.0 → 0.13.0 and cylander 0.3.0 → 0.4.1
+
+### Fixed
+- On AGNOS the window keeps its content while it is resized. It could be empty for a frame at any step of a dragged edge
+- Abacus tells aethersafha that it is done when it ends, so that it is not taken for a crash on Linux either
+
 ## [1.2.0] - 2026-12-29
 
 The theme of the desktop, unless you want another one.
